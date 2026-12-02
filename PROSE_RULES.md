@@ -67,6 +67,17 @@ Banned forms, each with its reason:
 
 To fix a banned sentence, delete it, or replace it with the fact the reader needs.
 
+## Banned: negative cause chains
+
+A sentence of the form "X never (or doesn't) do Y, so A doesn't do B" is banned. It makes the reader work out two negatives and the link between them. State what happens, in the order it happens, one fact per sentence.
+
+- Not: "The three rate-limit variables are never read, so an invalid value doesn't stop start-up."
+- Write: "The service starts with an invalid rate-limit value. The spec says it must refuse to start."
+- Not: "`/api/health` is answered without a database query, so a health check never waits on the database."
+- Write: "`/api/health` reports that the service process is running."
+- Not: "An edit updates the message row first, so an edit and a mark can't deadlock."
+- Write: "An edit updates the message row before it resets the inbox items. A mark locks the message row first too."
+
 ## Rules for code comments
 
 Comments are for a person reading the code. They are read inline, next to the code.
@@ -74,7 +85,7 @@ Comments are for a person reading the code. They are read inline, next to the co
 - Write a comment only where the code can't be understood without it. Good names and types come first. A comment that repeats the code is deleted.
 - A comment says what the reader needs to know here: why the code is written this way, what a value means, or what goes wrong if it changes.
 - Each comment can be understood on its own. It doesn't send the reader to another file. It has no spec section numbers, tracker ids, review references, or links that the reader has to follow to understand it.
-   - Write: `// Passwords shorter than this are rejected at start-up, so a weak password can't be deployed.`
+   - Write: `// Minimum length of ADMIN_PASSWORD, in Unicode code points.`
    - Not: `// See spec section 12.1.`
 - A constant's comment gives its meaning and the reason for its value, when the name doesn't.
 - Comments describe this service. They don't mention the products it is deployed with, such as the database provider or the hosting platform. The code doesn't depend on them.
