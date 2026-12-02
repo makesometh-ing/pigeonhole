@@ -122,7 +122,6 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
         ("DATABASE_URL", Some("sqlite:///test")),
         ("ADMIN_USERNAME", None),
         ("ADMIN_USERNAME", Some(" ")),
-        ("ADMIN_USERNAME", Some("operator:example")),
         ("ADMIN_PASSWORD", None),
         ("ADMIN_PASSWORD", Some("ééééééééééééééé")),
         ("DB_MAX_CONNECTIONS", Some("0")),

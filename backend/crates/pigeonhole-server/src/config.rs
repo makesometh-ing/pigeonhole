@@ -28,10 +28,8 @@ impl Config {
 
         let username = required("ADMIN_USERNAME")?;
         ensure!(
-            !username.trim().is_empty()
-                && !username.contains(':')
-                && !username.chars().any(char::is_control),
-            "ADMIN_USERNAME must be nonblank and may not contain a colon or control characters"
+            !username.trim().is_empty(),
+            "ADMIN_USERNAME must contain a non-whitespace character"
         );
         let password = required("ADMIN_PASSWORD")?;
         ensure!(

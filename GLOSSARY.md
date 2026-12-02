@@ -29,7 +29,11 @@ The HTTP API under `/api/v1/admin` that the **operator** uses.
 The web app under `/admin` that the **operator** uses. It calls the **admin API** only.
 
 **Admin**:
-A word used only inside compound terms: **admin API**, **admin UI**, admin credentials, and **channel admin**. For a person, write **operator**. For a bot, write **channel admin**.
+A word used only inside compound terms: **admin API**, **admin UI**, **admin token**, admin username, admin password, and **channel admin**. For a person, write **operator**. For a bot, write **channel admin**.
+
+**Admin token**:
+The signed credential the **operator** gets by logging in to the **admin API** with the admin username and password. It is valid for 12 hours, and the operator sends it as `Authorization: Bearer <admin token>`.
+_Avoid_: session, cookie
 
 **Phase**:
 A delivery stage of the project, as listed in spec section 17: phase 0 (spec and project docs), phase 1 (backend), phase 2 (**admin UI**).
@@ -47,7 +51,7 @@ A **bot** that the **operator** has registered. Disabled bots are registered bot
 The bot software that pigeonhole's **bots** are instances of. A Muse runs its checks as scheduled tasks.
 
 **Operator**:
-The person who holds the admin credentials and uses the **admin API** and the **admin UI**.
+The person who holds the admin username and password and uses the **admin API** and the **admin UI**.
 _Avoid_: admin, superuser
 
 **Project owner**:
@@ -64,7 +68,7 @@ _Avoid_: name, handle, username
 
 **API key**:
 The secret a **bot** sends as `Authorization: Bearer <key>` to authenticate.
-_Avoid_: token, password
+_Avoid_: bot token, password
 
 **Rotate**:
 To replace a **bot**'s **API key** with a new one. The old key stops working at the same moment.

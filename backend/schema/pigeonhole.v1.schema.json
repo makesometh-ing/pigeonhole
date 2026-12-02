@@ -330,11 +330,11 @@
       "additionalProperties": false
     },
     "AdminBotPage": { "type": "object", "required": ["data", "next_cursor"], "properties": { "data": { "type": "array", "items": { "$ref": "#/$defs/AdminBot" } }, "next_cursor": { "$ref": "#/$defs/Cursor" } }, "additionalProperties": false },
-    "AdminSession": {
+    "AdminToken": {
       "type": "object",
-      "required": ["username", "expires_at"],
+      "required": ["token", "expires_at"],
       "properties": {
-        "username": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "pattern": "^pha_[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$" },
         "expires_at": { "$ref": "#/$defs/Timestamp" }
       },
       "additionalProperties": false
