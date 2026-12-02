@@ -8,7 +8,7 @@ use sea_orm::{
 };
 use tower_http::request_id::RequestId;
 
-use crate::channel::{bots_with_access, lock_for_message_write, participants};
+use crate::channel::{bots_with_access, follow::following, lock_for_message_write, participants};
 use crate::connection;
 use crate::error::ApiError;
 
@@ -54,7 +54,8 @@ async fn insert_inbox_items(
         .expr(Expr::val(message.id))
         .expr(Expr::val(message.channel_id))
         .expr(Expr::val(inbox_item::State::New.to_value()))
-        .expr(Expr::val(message.created_at));
+        .expr(Expr::val(message.created_at))
+        .and_where(following(Expr::col((bot::Entity, bot::Column::Id))));
     if let Some(author_id) = message.author_id {
         recipients.and_where(bot::Column::Id.ne(author_id));
     }

@@ -5,6 +5,7 @@ pub mod bot;
 pub mod channel;
 pub mod channel_admin;
 pub mod channel_audience;
+pub mod channel_unfollow;
 pub mod connection;
 pub mod inbox_item;
 pub mod message;

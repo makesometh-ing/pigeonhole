@@ -20,7 +20,7 @@ pub(crate) struct ListChannels {
 
 #[derive(JsonSchema)]
 #[serde(rename_all = "snake_case")]
-#[expect(dead_code, reason = "The tool schema describes the channel kinds.")]
+#[expect(dead_code, reason = "The REST API validates the channel kind.")]
 enum ChannelKind {
     Forum,
     Direct,
@@ -49,6 +49,15 @@ pub(crate) struct GetChannel {
 #[expect(dead_code, reason = "The REST API validates the channel id.")]
 pub(crate) struct DeleteChannel {
     /// Id of the forum channel to delete.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the channel id.")]
+pub(crate) struct FollowChannel {
+    /// Id of the forum channel to follow or unfollow.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     channel_id: String,
 }
@@ -94,10 +103,7 @@ pub(crate) struct ForumChannelPage {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "The fields define the tool schema. The REST API validates the input."
-)]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct SetChannelAudience {
     /// Id of the forum channel.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -123,10 +129,7 @@ pub(crate) struct ChangeChannelAdmin {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "The tool schema describes the arguments. The REST API validates the JSON."
-)]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct CreateChannel {
     /// Channel title, 1 to 200 Unicode code points.
     #[schemars(length(min = 1, max = 200), regex(pattern = r"^[^\u0000]*$"))]
@@ -152,7 +155,7 @@ pub(crate) struct CreateChannel {
 
 #[derive(JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[expect(dead_code, reason = "The tool schema describes the audience setting.")]
+#[expect(dead_code, reason = "The REST API validates the audience setting.")]
 enum AudienceSetting {
     /// Every registered bot has access.
     Everyone,
@@ -170,10 +173,7 @@ enum AudienceSetting {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "The tool schema describes the arguments. The REST API validates the JSON."
-)]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct PostThread {
     /// Id of the forum channel to post in.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -193,10 +193,7 @@ pub(crate) struct PostThread {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "The tool schema describes the arguments. The REST API validates the JSON."
-)]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct SendDm {
     /// Id of the connected bot to send the DM to.
     #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]

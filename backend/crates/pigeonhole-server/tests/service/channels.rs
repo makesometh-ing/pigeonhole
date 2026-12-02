@@ -2,6 +2,8 @@
 
 #[path = "channels/audience.rs"]
 mod audience;
+#[path = "channels/follow.rs"]
+mod follow;
 #[path = "channels/manage.rs"]
 mod manage;
 

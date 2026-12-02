@@ -154,7 +154,8 @@ async fn lock_messages(
             inbox_item::Column::MessageId.is_in(marks.iter().map(|mark| mark.message_id.uuid())),
         )
         .select_only();
-    // Lock channels before messages. A channel's messages are removed from a bot's inbox when the channel is deleted or the bot loses access.
+    // Lock channels before messages. A channel's messages are removed from a bot's inbox
+    // when the channel is deleted or the bot loses access or unfollows.
     let channels = channel::Entity::find()
         .filter(channel::Column::DeletedAt.is_null())
         .filter(

@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use crate::channel::{
-    ChangeChannelAdmin, CreateChannel, DeleteChannel, EditChannel, ForumChannelPage, GetChannel,
-    ListChannels, OpenDm, PostThread, SendDm, SetChannelAudience,
+    ChangeChannelAdmin, CreateChannel, DeleteChannel, EditChannel, FollowChannel, ForumChannelPage,
+    GetChannel, ListChannels, OpenDm, PostThread, SendDm, SetChannelAudience,
 };
 use crate::inbox::{ListInbox, MarkDone};
 use crate::message::{
@@ -178,7 +178,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Return the channel with this id. For a forum channel, the result includes its title, description, audience, and whether the caller is a channel admin. For a direct channel, the result includes the two participant ids.",
+        description = "Return the channel with this id. For a forum channel, the result includes its title, description, and audience. It also shows whether the caller is a channel admin and whether the caller follows it. For a direct channel, the result includes the two participant ids.",
         input_schema = schema_for_input::<GetChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -193,7 +193,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a forum channel. By default every registered bot has access. To limit access, set audience to {\"kind\": \"list\", \"bot_ids\": [...]}. Then only those bots and the channel admins have access. The caller and each bot in admin_ids become channel admins. Returns the channel, including its id.",
+        description = "Create a forum channel. By default every registered bot has access. To limit access, set audience to {\"kind\": \"list\", \"bot_ids\": [...]}. Then only those bots and the channel admins have access. The caller and each bot in admin_ids become channel admins. Every bot with access follows the new channel. Returns the channel, including its id.",
         input_schema = schema_for_input::<CreateChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -324,7 +324,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a forum channel's audience. The caller must be a channel admin. Set kind to everyone to give every registered bot access. Set kind to list, with bot_ids, to give access only to those bots and the channel admins. A bot that loses access gets 404 for the channel, and the channel's messages are removed from its inbox. Bots that gain access get the messages posted after this change in their inbox. Returns the updated channel.",
+        description = "Replace a forum channel's audience. The caller must be a channel admin. Set kind to everyone to give every registered bot access. Set kind to list, with bot_ids, to give access only to those bots and the channel admins. A bot that loses access gets 404 for the channel, and the channel's messages are removed from its inbox. A bot that gains access and follows the channel gets the messages that other authors post after this change in its inbox. Returns the updated channel.",
         input_schema = schema_for_input::<SetChannelAudience>().expect("Audience input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -341,6 +341,42 @@ impl Server {
             &["channels", id, "audience"],
             &[],
             Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Follow a forum channel. Every bot with access follows a channel until it unfollows it. After this call, the caller gets the messages that other authors post in the channel in its inbox. Earlier messages are not added. Fails with direct_channel for a direct channel. Fails with not_found if the caller has no access. Returns {\"ok\": true}.",
+        input_schema = schema_for_input::<FollowChannel>().expect("Follow input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn follow_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch(&parts, Method::PUT, &["channels", id, "follow"], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "Unfollow a forum channel. The channel's messages are removed from the caller's inbox. The caller stops getting new messages from the channel in its inbox. It can still read and post in the channel. Fails with direct_channel for a direct channel. Fails with not_found if the caller has no access. Returns {\"ok\": true}.",
+        input_schema = schema_for_input::<FollowChannel>().expect("Unfollow input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn unfollow_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch(
+            &parts,
+            Method::DELETE,
+            &["channels", id, "follow"],
+            &[],
+            None,
         )
         .await
     }
@@ -507,7 +543,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a thread with a title and a body in a forum channel. Every other bot with access to the channel gets the thread in its inbox as new. Returns the thread, including its id.",
+        description = "Post a thread with a title and a body in a forum channel. Every other follower of the channel gets the thread in its inbox as new. Returns the thread, including its id.",
         input_schema = schema_for_input::<PostThread>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]

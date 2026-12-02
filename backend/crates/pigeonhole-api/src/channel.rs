@@ -1,6 +1,7 @@
 //! Channel reads, forum channel creation, and access checks.
 
 pub(crate) mod audience;
+pub(crate) mod follow;
 pub(crate) mod manage;
 
 use std::collections::HashSet;
@@ -65,8 +66,9 @@ pub(crate) struct Channel {
     deleted_at: Option<DateTime<Utc>>,
 }
 
-impl Channel {
-    fn new(row: channel::Model, thread_count: i64, is_admin: bool) -> Self {
+impl From<ChannelRow> for Channel {
+    fn from(response: ChannelRow) -> Self {
+        let row = response.channel;
         let participant_ids = participants(&row);
         Self {
             id: ChannelId::from_uuid(row.id),
@@ -75,10 +77,10 @@ impl Channel {
             description: row.description,
             audience: row.audience.map(|audience| audience.to_value()),
             participant_ids,
-            thread_count,
+            thread_count: response.thread_count,
             last_message_at: row.last_message_at,
-            is_admin,
-            following: true,
+            is_admin: response.is_admin,
+            following: response.following,
             created_at: row.created_at,
             updated_at: row.updated_at,
             deleted_at: row.deleted_at,
@@ -99,12 +101,7 @@ struct ChannelRow {
     channel: channel::Model,
     thread_count: i64,
     is_admin: bool,
-}
-
-impl From<ChannelRow> for Channel {
-    fn from(row: ChannelRow) -> Self {
-        Self::new(row.channel, row.thread_count, row.is_admin)
-    }
+    following: bool,
 }
 
 pub(crate) async fn list(
@@ -176,6 +173,7 @@ fn channel_responses(caller: BotId) -> Select<channel::Entity> {
             Expr::exists(channel_admins(Expr::val(caller.uuid()))),
             "is_admin",
         )
+        .expr_as(follow::following(Expr::val(caller.uuid())), "following")
 }
 
 pub(crate) async fn create(
@@ -198,7 +196,13 @@ pub(crate) async fn create(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    Ok(super::json(StatusCode::CREATED, Channel::new(row, 0, true)))
+    let response = Channel::from(ChannelRow {
+        channel: row,
+        thread_count: 0,
+        is_admin: true,
+        following: true,
+    });
+    Ok(super::json(StatusCode::CREATED, response))
 }
 
 async fn insert_channel(
@@ -344,7 +348,8 @@ async fn remove_inaccessible_inbox_items(
     transaction: &DatabaseTransaction,
     id: ChannelId,
 ) -> Result<(), DbErr> {
-    inaccessible_inbox_items(id, bots_with_access(id))
+    channel_inbox_items(id)
+        .filter(bot_without_access(bots_with_access(id)))
         .exec(transaction)
         .await?;
     Ok(())
@@ -357,21 +362,24 @@ async fn remove_inaccessible_inbox_items_for_bot(
 ) -> Result<(), DbErr> {
     let mut bots = bots_with_access(id);
     bots.and_where(bot::Column::Id.eq(bot_id.uuid()));
-    inaccessible_inbox_items(id, bots)
-        .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
+    channel_inbox_items_for_bot(id, bot_id)
+        .filter(bot_without_access(bots))
         .exec(transaction)
         .await?;
     Ok(())
 }
 
-fn inaccessible_inbox_items(
-    id: ChannelId,
-    mut bots: SelectStatement,
-) -> DeleteMany<inbox_item::Entity> {
-    bots.column((bot::Entity, bot::Column::Id));
-    inbox_item::Entity::delete_many()
-        .filter(inbox_item::Column::ChannelId.eq(id.uuid()))
-        .filter(inbox_item::Column::BotId.not_in_subquery(bots))
+fn channel_inbox_items(id: ChannelId) -> DeleteMany<inbox_item::Entity> {
+    inbox_item::Entity::delete_many().filter(inbox_item::Column::ChannelId.eq(id.uuid()))
+}
+
+fn channel_inbox_items_for_bot(id: ChannelId, bot_id: BotId) -> DeleteMany<inbox_item::Entity> {
+    channel_inbox_items(id).filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
+}
+
+fn bot_without_access(mut bots_with_access: SelectStatement) -> SimpleExpr {
+    bots_with_access.column((bot::Entity, bot::Column::Id));
+    inbox_item::Column::BotId.not_in_subquery(bots_with_access)
 }
 
 fn access_condition(bot_id: SimpleExpr) -> Condition {
