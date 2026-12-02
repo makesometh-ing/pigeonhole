@@ -16,12 +16,13 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::audit::{self, AffectedIds};
+use crate::auth::Access;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::ApiError;
 use crate::page::PageQuery;
 use crate::posting::{self, Author};
-use crate::thread::{live_threads, readable_threads};
+use crate::thread::{live_threads, readable_threads, visible_threads};
 use crate::write::begin_write;
 
 const MAX_DEPTH: i16 = 64;
@@ -47,6 +48,7 @@ pub(crate) struct AdminCreateReply {
 #[derive(Deserialize)]
 pub(crate) struct ReplyQuery {
     parent_id: Option<String>,
+    include_deleted: Option<String>,
     #[serde(flatten)]
     page: PageQuery,
 }
@@ -73,6 +75,12 @@ impl TryFrom<message::Model> for Reply {
     type Error = DbErr;
 
     fn try_from(row: message::Model) -> Result<Self, DbErr> {
+        Self::from_row(row, false)
+    }
+}
+
+impl Reply {
+    fn from_row(row: message::Model, show_deleted_body: bool) -> Result<Self, DbErr> {
         let thread_id = ThreadId::from_uuid(row.thread_id);
         let parent = row
             .parent_id
@@ -90,7 +98,7 @@ impl TryFrom<message::Model> for Reply {
             parent_id,
             depth: row.depth,
             author_id: row.author_id.map(BotId::from_uuid),
-            body: row.deleted_at.is_none().then_some(row.body),
+            body: (show_deleted_body || row.deleted_at.is_none()).then_some(row.body),
             revision: row.revision,
             deleted: row.deleted_at.is_some(),
             created_at: row.created_at,
@@ -101,11 +109,11 @@ impl TryFrom<message::Model> for Reply {
 
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(reply_id): ApiPath<ReplyId>,
 ) -> Result<Response, ApiError> {
-    let row = readable_replies(caller.id)
+    let row = visible_replies(access.bot_id(), false)
         .filter(message::Column::Id.eq(reply_id.uuid()))
         .one(&state.db)
         .await
@@ -117,7 +125,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn list(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(thread_id): ApiPath<ThreadId>,
     ApiQuery(query): ApiQuery<ReplyQuery>,
@@ -128,14 +136,16 @@ pub(crate) async fn list(
         .as_deref()
         .map(parse_parent_id)
         .transpose()?;
-    readable_threads(caller.id)
+    let include_deleted = access.include_deleted(query.include_deleted.as_deref())?;
+    let caller = access.bot_id();
+    visible_threads(caller, include_deleted)
         .filter(message::Column::Id.eq(thread_id.uuid()))
         .one(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::thread_not_found)?;
-    let mut replies =
-        readable_replies(caller.id).filter(message::Column::ThreadId.eq(thread_id.uuid()));
+    let mut replies = visible_replies(caller, include_deleted)
+        .filter(message::Column::ThreadId.eq(thread_id.uuid()));
     if let Some(parent_id) = parent_id {
         replies = replies
             .filter(message::Column::ParentId.eq(parent_id.uuid()))
@@ -153,17 +163,17 @@ pub(crate) async fn list(
         .fetch(&mut cursor, &state.db, &request_id, |row| row.id)
         .await?;
     let page = page
-        .try_map(Reply::try_from)
+        .try_map(|row| Reply::from_row(row, include_deleted))
         .map_err(|error| ApiError::internal(&request_id, error))?;
     Ok(super::json(StatusCode::OK, page))
 }
 
-fn readable_replies(caller: BotId) -> Select<message::Entity> {
+fn visible_replies(caller: Option<BotId>, include_deleted: bool) -> Select<message::Entity> {
     message::Entity::find()
         .filter(message::Column::Kind.eq(MessageKind::Reply))
         .filter(
             message::Column::ThreadId.in_subquery(
-                readable_threads(caller)
+                visible_threads(caller, include_deleted)
                     .select_only()
                     .column(message::Column::Id)
                     .into_query(),

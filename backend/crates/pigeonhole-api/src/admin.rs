@@ -1,6 +1,6 @@
 use axum::Extension;
-use axum::extract::{Query, State, rejection::QueryRejection};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{MatchedPath, Query, State, rejection::QueryRejection};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -17,7 +17,7 @@ use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::{API_KEY_PREFIX, key_hash};
+use crate::auth::{API_KEY_PREFIX, Access, key_hash};
 use crate::body::{ApiJson, ApiPath, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::connection;
@@ -107,6 +107,7 @@ impl From<AdminBotRow> for AdminBot {
 
 pub(crate) async fn login(
     State(state): State<AppState>,
+    route: MatchedPath,
     ApiJson(Login { username, password }): ApiJson<Login>,
 ) -> Result<Response, ApiError> {
     let errors: Vec<_> = [("username", &username), ("password", &password)]
@@ -125,11 +126,17 @@ pub(crate) async fn login(
     }
 
     let (token, expires_at) = state.operator.issue_token(Utc::now());
+    Access::Operator {
+        method: Method::POST,
+        route,
+    }
+    .audit(&state, &[]);
     Ok(credential_response(AdminToken { token, expires_at }))
 }
 
 pub(crate) async fn register_bot(
     State(state): State<AppState>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiJson(bot): ApiJson<CreateBot>,
 ) -> Result<Response, ApiError> {
@@ -139,6 +146,7 @@ pub(crate) async fn register_bot(
     let bot = insert_bot(&state.db, bot, key_hash(&key))
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&bot.bot.id]);
     Ok(credential_response(BotKeyResponse { bot, api_key: key }))
 }
 
@@ -169,6 +177,7 @@ pub(crate) async fn get_bot(
 
 pub(crate) async fn update_bot(
     State(state): State<AppState>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(bot_id): ApiPath<BotId>,
     ApiJson(update): ApiJson<UpdateBot>,
@@ -199,11 +208,13 @@ pub(crate) async fn update_bot(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&bot_id]);
     Ok(super::json(StatusCode::OK, bot))
 }
 
 pub(crate) async fn rotate_key(
     State(state): State<AppState>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(bot_id): ApiPath<BotId>,
 ) -> Result<Response, ApiError> {
@@ -228,6 +239,7 @@ pub(crate) async fn rotate_key(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&bot.bot.id]);
     Ok(credential_response(BotKeyResponse { bot, api_key: key }))
 }
 

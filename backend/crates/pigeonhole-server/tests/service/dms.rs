@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::common::{
     BOTS, DMS, RegisteredBot, TestService, backend_pid, connect, connection_path, json_response,
     register, rest_post, string, tool_post, tool_schemas, validate, wait_for_blocked_request,
+    wait_for_blocked_requests,
 };
 
 #[tokio::test]
@@ -333,6 +334,58 @@ async fn concurrent_opens_return_one_direct_channel() -> Result<()> {
         );
     }
     assert_eq!(channel::Entity::find().count(&db).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_dm_creates_a_new_channel_when_the_operator_deletes_the_existing_channel() -> Result<()>
+{
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let first = register(&service, &token, "First participant").await?;
+    let second = register(&service, &token, "Second participant").await?;
+    connect(&service, &token, first.id, second.id).await?;
+    let existing = open(&service, &first, second.id, StatusCode::CREATED).await?;
+    let id: ChannelId = string(&existing, "id")?.parse()?;
+    let db = service.database.connect().await?;
+    let held = db.begin().await?;
+    channel::Entity::find_by_id(id.uuid())
+        .lock_exclusive()
+        .one(&held)
+        .await?
+        .context("Missing direct channel")?;
+    let blocker = backend_pid(&held).await?;
+
+    let path = format!("/api/v1/admin/channels/{id}");
+    let delete = async {
+        let response = service
+            .request(Method::DELETE, &path)
+            .bearer_auth(&token)
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(response.bytes().await?.is_empty());
+        Ok::<(), anyhow::Error>(())
+    };
+    let ((), reopened) = tokio::try_join!(delete, async {
+        // Queue the delete before the open tries to lock the existing channel.
+        wait_for_blocked_request(&db, blocker).await?;
+        let (reopened, ()) = tokio::try_join!(
+            open(&service, &second, first.id, StatusCode::CREATED),
+            async {
+                wait_for_blocked_requests(&db, blocker, 2).await?;
+                held.commit().await?;
+                Ok(())
+            }
+        )?;
+        Ok(reopened)
+    })?;
+    assert_channel(&reopened, first.id, second.id);
+    assert_ne!(reopened["id"], existing["id"]);
+    assert_eq!(
+        open(&service, &first, second.id, StatusCode::OK).await?,
+        reopened
+    );
     Ok(())
 }
 

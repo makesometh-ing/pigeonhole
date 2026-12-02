@@ -112,7 +112,7 @@ async fn path_ids<A: PathId, B: PathId, S: Send + Sync>(
     ))
 }
 
-fn parse_id<T: PathId>(value: &str, field: &str) -> Result<T, ApiError> {
+pub(crate) fn parse_id<T: PathId>(value: &str, field: &str) -> Result<T, ApiError> {
     value.parse().map_err(|_error| invalid_path_id(field))
 }
 

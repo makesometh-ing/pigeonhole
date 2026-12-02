@@ -14,8 +14,9 @@ use sea_orm::{
 use tower_http::request_id::RequestId;
 
 use crate::AppState;
+use crate::auth::Access;
 use crate::body::ApiPath;
-use crate::bot::{Bot, list_response};
+use crate::bot::{Bot, list_response, require_registered};
 use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
 use crate::write::begin_write;
@@ -39,11 +40,7 @@ pub(crate) async fn list_for_bot(
 ) -> Result<Response, ApiError> {
     let Query(query) = query.map_err(|_error| ApiError::bad_query())?;
     let page = query.parse()?;
-    bot::Entity::find_by_id(bot_id.uuid())
-        .one(&state.db)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .ok_or_else(ApiError::bot_not_found)?;
+    require_registered(&state.db, bot_id, &request_id).await?;
     list_response(connected_bots(bot_id), &page, &state.db, &request_id).await
 }
 
@@ -69,6 +66,7 @@ pub(crate) fn peer_ids(bot_id: Expr) -> SelectStatement {
 
 pub(crate) async fn add(
     State(state): State<AppState>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath((bot_id, other_bot_id)): ApiPath<(BotId, BotId)>,
 ) -> Result<StatusCode, ApiError> {
@@ -101,6 +99,7 @@ pub(crate) async fn add(
                 .commit()
                 .await
                 .map_err(|error| ApiError::internal(&request_id, error))?;
+            access.audit(&state, &[&bot_id, &other_bot_id]);
             Ok(StatusCode::NO_CONTENT)
         }
         Err(error)
@@ -117,6 +116,7 @@ pub(crate) async fn add(
 
 pub(crate) async fn remove(
     State(state): State<AppState>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath((bot_id, other_bot_id)): ApiPath<(BotId, BotId)>,
 ) -> Result<StatusCode, ApiError> {
@@ -132,6 +132,7 @@ pub(crate) async fn remove(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&bot_id, &other_bot_id]);
     Ok(StatusCode::NO_CONTENT)
 }
 

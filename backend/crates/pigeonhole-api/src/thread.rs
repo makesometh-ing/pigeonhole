@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::audit::{self, AffectedIds};
+use crate::auth::Access;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
-use crate::channel::{accessible_channels, require_access};
+use crate::channel::{require_visible, visible_channels};
 use crate::error::ApiError;
 use crate::page::PageQuery;
 use crate::posting::{self, Author};
@@ -81,11 +82,11 @@ impl From<message::Model> for Thread {
 
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(thread_id): ApiPath<ThreadId>,
 ) -> Result<Response, ApiError> {
-    let row = readable_threads(caller.id)
+    let row = visible_threads(access.bot_id(), false)
         .filter(message::Column::Id.eq(thread_id.uuid()))
         .one(&state.db)
         .await
@@ -94,16 +95,25 @@ pub(crate) async fn get(
     Ok(super::json(StatusCode::OK, Thread::from(row)))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ThreadQuery {
+    include_deleted: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
+}
+
 pub(crate) async fn list(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(channel_id): ApiPath<ChannelId>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    ApiQuery(query): ApiQuery<ThreadQuery>,
 ) -> Result<Response, ApiError> {
-    let page_request = query.parse()?;
-    require_access(&state.db, channel_id, caller.id, &request_id).await?;
-    let mut cursor = readable_threads(caller.id)
+    let page_request = query.page.parse()?;
+    let include_deleted = access.include_deleted(query.include_deleted.as_deref())?;
+    let caller = access.bot_id();
+    require_visible(&state.db, channel_id, caller, include_deleted, &request_id).await?;
+    let mut cursor = visible_threads(caller, include_deleted)
         .filter(message::Column::ChannelId.eq(channel_id.uuid()))
         .cursor_by(message::Column::Id);
     let page = page_request
@@ -112,16 +122,30 @@ pub(crate) async fn list(
     Ok(super::json(StatusCode::OK, page.map(Thread::from)))
 }
 
+fn threads() -> Select<message::Entity> {
+    message::Entity::find().filter(message::Column::Kind.eq(message::MessageKind::Thread))
+}
+
 pub(crate) fn live_threads() -> Select<message::Entity> {
-    message::Entity::find()
-        .filter(message::Column::Kind.eq(message::MessageKind::Thread))
-        .filter(message::Column::DeletedAt.is_null())
+    threads().filter(message::Column::DeletedAt.is_null())
 }
 
 pub(crate) fn readable_threads(caller: BotId) -> Select<message::Entity> {
-    live_threads().filter(
+    visible_threads(Some(caller), false)
+}
+
+pub(crate) fn visible_threads(
+    caller: Option<BotId>,
+    include_deleted: bool,
+) -> Select<message::Entity> {
+    let threads = if include_deleted {
+        threads()
+    } else {
+        live_threads()
+    };
+    threads.filter(
         message::Column::ChannelId.in_subquery(
-            accessible_channels(caller)
+            visible_channels(caller, include_deleted)
                 .select_only()
                 .column(channel::Column::Id)
                 .into_query(),

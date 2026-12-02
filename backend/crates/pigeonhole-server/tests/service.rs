@@ -1,5 +1,7 @@
 //! Tests the service over HTTP and runs its subcommands as separate processes.
 
+#[path = "service/admin_api.rs"]
+mod admin_api;
 #[path = "service/auth.rs"]
 mod auth;
 #[path = "service/bots.rs"]
@@ -320,7 +322,7 @@ async fn exercise_service(
     client: &Client,
     root: &str,
     database: &TestDatabase,
-) -> Result<([String; 3], [Value; 2])> {
+) -> Result<([String; 4], Vec<Value>)> {
     use common::{BOTS, MCP, ME, TOKENS, mcp_client, string};
     use rmcp::model::CallToolRequestParams;
 
@@ -331,13 +333,7 @@ async fn exercise_service(
         .await?;
     let login = json_response(response, StatusCode::CREATED, "AdminToken").await?;
     let admin_token = string(&login, "token")?;
-    let response = client
-        .post(format!("{root}{BOTS}"))
-        .bearer_auth(admin_token)
-        .json(&json!({"display_name": "Nina"}))
-        .send()
-        .await?;
-    let registration = json_response(response, StatusCode::CREATED, "BotKeyResponse").await?;
+    let registration = register_bot(client, root, admin_token, "Nina").await?;
     let api_key = string(&registration, "api_key")?;
 
     let mcp = mcp_client(client.clone(), format!("{root}{MCP}"), api_key).await?;
@@ -366,10 +362,69 @@ async fn exercise_service(
     let rotation = json_response(response, StatusCode::CREATED, "BotKeyResponse").await?;
     let rotated_key = string(&rotation, "api_key")?;
 
+    let other = register_bot(client, root, admin_token, "Tess").await?;
+    let other_id = string(&other["bot"], "id")?;
+    let connection = client
+        .put(format!("{root}{BOTS}/{bot_id}/connections/{other_id}"))
+        .bearer_auth(admin_token)
+        .send()
+        .await?;
+    assert_eq!(connection.status(), StatusCode::NO_CONTENT);
+    assert!(connection.bytes().await?.is_empty());
+
+    let mut writes = vec![
+        admin_write_audit("POST", "/api/v1/admin/bots/{bot_id}/keys", &[bot_id]),
+        admin_write_audit(
+            "PUT",
+            "/api/v1/admin/bots/{bot_id}/connections/{other_bot_id}",
+            &[bot_id, other_id],
+        ),
+    ];
+    writes.extend(exercise_channel_writes(client, root, admin_token, bot_id).await?);
+    database.stop().await?;
+    let response = client.get(format!("{root}{READY}")).send().await?;
+    assert_eq!(
+        json_response(response, StatusCode::SERVICE_UNAVAILABLE, "Health").await?,
+        health("unavailable", Some("unavailable"))
+    );
+    let credentials = [
+        admin_token.to_owned(),
+        api_key.to_owned(),
+        rotated_key.to_owned(),
+        string(&other, "api_key")?.to_owned(),
+    ];
+    Ok((credentials, writes))
+}
+
+#[cfg(unix)]
+async fn register_bot(
+    client: &Client,
+    root: &str,
+    token: &str,
+    display_name: &str,
+) -> Result<Value> {
+    let response = client
+        .post(format!("{root}{}", common::BOTS))
+        .bearer_auth(token)
+        .json(&json!({"display_name": display_name}))
+        .send()
+        .await?;
+    json_response(response, StatusCode::CREATED, "BotKeyResponse").await
+}
+
+#[cfg(unix)]
+async fn exercise_channel_writes(
+    client: &Client,
+    root: &str,
+    admin_token: &str,
+    bot_id: &str,
+) -> Result<[Value; 5]> {
+    use common::string;
+
     let channel = client
-        .post(format!("{root}/api/v1/public/channels"))
-        .bearer_auth(rotated_key)
-        .json(&json!({"title": "Planning"}))
+        .post(format!("{root}/api/v1/admin/channels"))
+        .bearer_auth(admin_token)
+        .json(&json!({"title": "Planning", "admin_ids": [bot_id]}))
         .send()
         .await?;
     let channel = json_response(channel, StatusCode::CREATED, "Channel").await?;
@@ -390,17 +445,23 @@ async fn exercise_service(
         .await?;
     let reply = json_response(reply, StatusCode::CREATED, "Reply").await?;
 
-    database.stop().await?;
-    let response = client.get(format!("{root}{READY}")).send().await?;
-    assert_eq!(
-        json_response(response, StatusCode::SERVICE_UNAVAILABLE, "Health").await?,
-        health("unavailable", Some("unavailable"))
-    );
-    let credentials = [
-        admin_token.to_owned(),
-        api_key.to_owned(),
-        rotated_key.to_owned(),
-    ];
+    let edited = client
+        .patch(format!("{root}/api/v1/admin/threads/{thread_id}"))
+        .bearer_auth(admin_token)
+        .json(&json!({"body": "Please review the revised schedule."}))
+        .send()
+        .await?;
+    let edited = json_response(edited, StatusCode::OK, "Thread").await?;
+    assert_eq!(edited["revision"], 2);
+
+    let deleted = client
+        .delete(format!("{root}/api/v1/admin/channels/{channel_id}"))
+        .bearer_auth(admin_token)
+        .send()
+        .await?;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(deleted.bytes().await?.is_empty());
+
     let thread_write = json!({
         "event.name": "admin.thread.posted",
         "operator.username": ADMIN_USERNAME,
@@ -419,7 +480,32 @@ async fn exercise_service(
         "parent_id": thread_id,
         "as_bot_id": bot_id
     });
-    Ok((credentials, [thread_write, reply_write]))
+    Ok([
+        admin_write_audit("POST", "/api/v1/admin/channels", &[channel_id, bot_id]),
+        thread_write,
+        reply_write,
+        admin_write_audit(
+            "PATCH",
+            "/api/v1/admin/threads/{thread_id}",
+            &[channel_id, thread_id],
+        ),
+        admin_write_audit(
+            "DELETE",
+            "/api/v1/admin/channels/{channel_id}",
+            &[channel_id],
+        ),
+    ])
+}
+
+#[cfg(unix)]
+fn admin_write_audit(method: &str, route: &str, ids: &[&str]) -> Value {
+    json!({
+        "event.name": "admin.write.completed",
+        "operator.username": ADMIN_USERNAME,
+        "http.request.method": method,
+        "http.route": route,
+        "affected_ids": format!("{ids:?}"),
+    })
 }
 
 #[tokio::test]

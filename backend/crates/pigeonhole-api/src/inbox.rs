@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use pigeonhole_domain::ChannelId;
+use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{channel, inbox_item, message};
 use sea_orm::{
     ColumnTrait, DbErr, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
@@ -16,10 +16,10 @@ use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::body::ApiQuery;
-use crate::bot::{Bot, optional_timestamp, timestamp};
+use crate::body::{ApiPath, ApiQuery};
+use crate::bot::{Bot, optional_timestamp, require_registered, timestamp};
 use crate::error::ApiError;
-use crate::page::PageQuery;
+use crate::page::{PageQuery, PageRequest};
 use crate::reply::Reply;
 use crate::thread::Thread;
 
@@ -63,10 +63,27 @@ pub(crate) async fn summary(
     Extension(caller): Extension<Bot>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Response, ApiError> {
+    summary_for(&state, caller.id, &request_id).await
+}
+
+pub(crate) async fn admin_summary(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(bot_id): ApiPath<BotId>,
+) -> Result<Response, ApiError> {
+    require_registered(&state.db, bot_id, &request_id).await?;
+    summary_for(&state, bot_id, &request_id).await
+}
+
+async fn summary_for(
+    state: &AppState,
+    bot_id: BotId,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
     let rows = inbox_item::Entity::find()
         .inner_join(message::Entity)
         .join(JoinType::InnerJoin, message::Relation::Channel.def())
-        .filter(inbox_item::Column::BotId.eq(caller.id.uuid()))
+        .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
         .filter(inbox_item::Column::State.eq(inbox_item::State::New))
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
@@ -78,7 +95,7 @@ pub(crate) async fn summary(
         .into_model::<ChannelCountRow>()
         .all(&state.db)
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
+        .map_err(|error| ApiError::internal(request_id, error))?;
     let by_channel: Vec<_> = rows
         .into_iter()
         .map(|row| ChannelCount {
@@ -135,17 +152,39 @@ pub(crate) async fn list(
     Extension(request_id): Extension<RequestId>,
     ApiQuery(query): ApiQuery<InboxQuery>,
 ) -> Result<Response, ApiError> {
-    let page_request = query.page.parse()?;
+    let page = query.page.parse()?;
+    list_for(&state, caller.id, query.state()?, &page, &request_id).await
+}
+
+pub(crate) async fn admin_list(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(bot_id): ApiPath<BotId>,
+    ApiQuery(query): ApiQuery<InboxQuery>,
+) -> Result<Response, ApiError> {
+    let page = query.page.parse()?;
+    let item_state = query.state()?;
+    require_registered(&state.db, bot_id, &request_id).await?;
+    list_for(&state, bot_id, item_state, &page, &request_id).await
+}
+
+async fn list_for(
+    state: &AppState,
+    bot_id: BotId,
+    item_state: inbox_item::State,
+    page_request: &PageRequest,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
     let mut cursor = inbox_item::Entity::find()
         .find_also_related(message::Entity)
         .and_also_related(channel::Entity)
-        .filter(inbox_item::Column::BotId.eq(caller.id.uuid()))
-        .filter(inbox_item::Column::State.eq(query.state()?))
+        .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
+        .filter(inbox_item::Column::State.eq(item_state))
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
         .cursor_by(inbox_item::Column::MessageId);
     let page = page_request
-        .fetch(&mut cursor, &state.db, &request_id, |(inbox_item, _, _)| {
+        .fetch(&mut cursor, &state.db, request_id, |(inbox_item, _, _)| {
             inbox_item.message_id
         })
         .await?;
@@ -168,6 +207,6 @@ pub(crate) async fn list(
                 done_at: inbox_item.done_at,
             })
         })
-        .map_err(|error| ApiError::internal(&request_id, error))?;
+        .map_err(|error| ApiError::internal(request_id, error))?;
     Ok(super::json(StatusCode::OK, page))
 }

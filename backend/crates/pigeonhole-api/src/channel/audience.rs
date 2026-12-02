@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt::Display;
 
 use axum::Extension;
 use axum::extract::State;
@@ -16,8 +17,9 @@ use serde::Deserialize;
 use tower_http::request_id::RequestId;
 
 use super::manage::{begin_admin_write, require_forum};
-use super::{get_for_caller, registration_errors, remove_inaccessible_inbox_items, require_access};
+use super::{read, registration_errors, remove_inaccessible_inbox_items, require_visible};
 use crate::AppState;
+use crate::auth::Access;
 use crate::body::{ApiJson, ApiPath, ApiQuery};
 use crate::bot::Bot;
 use crate::error::{ApiError, FieldError};
@@ -83,7 +85,7 @@ impl AudienceSetting {
 
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
     ApiQuery(query): ApiQuery<PageQuery>,
@@ -99,7 +101,7 @@ pub(crate) async fn get(
         )
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = require_access(&transaction, id, caller.id, &request_id).await?;
+    let channel = require_visible(&transaction, id, access.bot_id(), false, &request_id).await?;
     require_forum(channel.kind)?;
     let mut cursor = channel_audience::Entity::find()
         .filter(channel_audience::Column::ChannelId.eq(id.uuid()))
@@ -125,13 +127,13 @@ pub(crate) async fn get(
 
 pub(crate) async fn set(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
     ApiJson(setting): ApiJson<AudienceSetting>,
 ) -> Result<Response, ApiError> {
     let (transaction, channel) =
-        begin_admin_write(&state, id, caller.id, LockType::Update, &request_id).await?;
+        begin_admin_write(&state, id, access.bot_id(), LockType::Update, &request_id).await?;
     let bot_ids = setting
         .ids("bot_ids")
         .map_err(|error| ApiError::validation(vec![error]))?;
@@ -166,7 +168,7 @@ pub(crate) async fn set(
             .await
             .map_err(|error| ApiError::internal(&request_id, error))?;
     }
-    let response = get_for_caller(&transaction, id, caller.id)
+    let response = read(&transaction, id, access.bot_id())
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
@@ -174,6 +176,11 @@ pub(crate) async fn set(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    if access.bot_id().is_none() {
+        let mut ids: Vec<&dyn Display> = vec![&id];
+        ids.extend(bot_ids.iter().map(|id| id as &dyn Display));
+        access.audit(&state, &ids);
+    }
     Ok(crate::json(StatusCode::OK, response))
 }
 

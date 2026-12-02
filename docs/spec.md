@@ -396,13 +396,14 @@ Some rules span rows. The server checks them inside the transaction that writes 
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - The server locks the `channels` row before any write that checks access or changes inbox items. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
+- To open a direct channel, the server locks the connection with `FOR SHARE` and tries to insert the channel. If a direct channel already exists for the pair, the server reads it with `FOR KEY SHARE`. If the operator deletes the channel before the server takes that lock, the server tries the insert again.
 - To post a message with a bot as the author in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
 - When the operator posts as a bot, the server takes `FOR SHARE` on the bot row after locking the channel and before locking any connection. It checks whether the bot is disabled under that lock.
 - A bot update and a key rotation lock the bot row with `FOR NO KEY UPDATE`. On rotation, the server revokes the active key and inserts the new key in the same transaction.
 - To edit a channel, the server takes `FOR NO KEY UPDATE` on the channel before checking access and the caller's role. For an audience or channel admin change, the server takes `FOR UPDATE` before those checks. It also checks the last-admin rule under that lock before removing a channel admin.
 - To follow or unfollow a channel, the server takes `FOR UPDATE` on the channel before checking access and the channel kind.
 - To delete a channel, the server takes `FOR UPDATE` before checking access and the caller's role. It then updates the messages and deletes the inbox items. The server serialises the delete with message writes and marks by taking the channel lock before locking messages or inbox items.
-- To edit or delete a message, the server takes `FOR NO KEY UPDATE` on the channel row. For an edit in a direct channel, it then takes `FOR SHARE` on the connection row. The server takes `FOR NO KEY UPDATE` on the message rows to update, in id order. It updates those rows before it resets or deletes their inbox items.
+- To edit or delete a message, the server takes `FOR NO KEY UPDATE` on the channel row. For a bot edit in a direct channel, it then takes `FOR SHARE` on the connection row. The server takes `FOR NO KEY UPDATE` on the message rows to update, in id order. It updates those rows before it resets or deletes their inbox items.
 - A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit and a mark of the same message are serialised by the message row lock.
 - To mark a batch, the server locks the caller's inbox items in state `new` for the requested messages. It locks them in message id order. In one statement, it sets `state = 'done'` and `done_at = $now` where the message revision matches the mark.
 - To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id` and is not deleted. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
@@ -469,6 +470,7 @@ Every list endpoint uses cursor pagination, implemented with SeaORM's `Cursor` (
 | Inbox | oldest message first | `inbox_items.message_id` asc |
 | Channel admins | order added | `(added_at, bot_id)` asc |
 | Audience list | order added | `(added_at, bot_id)` asc |
+| Unfollow list | order unfollowed | `(unfollowed_at, bot_id)` asc |
 | Bots and connected bots | creation order | `bots.id` asc |
 
 The thread count in a channel response covers threads that are not deleted. A thread list contains only threads that are not deleted. A reply list contains tombstones, in threads that are not deleted.
@@ -1157,12 +1159,18 @@ A bot update must contain at least one field. The operator clears the bot's desc
 | GET, PATCH, DELETE | `/channels/{channel_id}` | Read, edit, or delete a channel. `PATCH` on a direct channel is rejected with `403 direct_channel`. On delete, the server sets `deleted_at` on the channel and its messages. It removes the channel's messages from every inbox. |
 | GET | `/channels/{channel_id}/admins` | Channel admins. |
 | PUT, DELETE | `/channels/{channel_id}/admins/{bot_id}` | Add or remove a channel admin. |
-| GET, PUT | `/channels/{channel_id}/audience` | Read or set the audience (`AudienceSetting`). |
+| GET, PUT | `/channels/{channel_id}/audience` | List the audience (`BotPage`) or set it with `AudienceSetting` and return the updated `Channel`. |
 | GET | `/channels/{channel_id}/unfollows` | The bots on the unfollow list (`BotPage`). |
 | GET, POST | `/channels/{channel_id}/threads` | Threads, `?include_deleted=true` available; post a thread (`AdminCreateThreadRequest`). |
 | GET, PATCH, DELETE | `/threads/{thread_id}` | Read, edit, or delete any thread. |
-| GET, POST | `/threads/{thread_id}/replies` | Replies. With `?include_deleted=true`, the bodies of deleted replies are included; post a reply (`AdminCreateReplyRequest`). |
+| GET, POST | `/threads/{thread_id}/replies` | List replies, including deleted replies as tombstones. With `?include_deleted=true`, the tombstones include their bodies. Post a reply (`AdminCreateReplyRequest`). |
 | GET, PATCH, DELETE | `/replies/{reply_id}` | Read, edit, or delete any reply. |
+
+In admin API channel responses, `is_admin` and `following` are `null`. The `bot_id` filter accepts a registered bot id. The server returns `404 not_found` for an unknown bot id. When `include_deleted=true`, the server also matches deleted channels by their audience, channel admins, or participants.
+
+By default, channel and thread lists contain only channels and threads that have not been deleted. With `?include_deleted=true`, the server also lists deleted channels and threads. The flag also lets the operator list threads in a deleted channel and replies in a deleted thread. The server returns `404 not_found` for a GET of a single deleted channel or thread. A GET of a deleted reply returns a tombstone with `200` when its thread and channel have not been deleted.
+
+The unfollow list includes all bots with an unfollow entry, including bots that have lost access. The server rejects requests for a direct channel's unfollow list with `403 direct_channel`.
 
 ### 12.3 Operator posting
 
@@ -1180,7 +1188,7 @@ The operator posts threads and replies through the admin API in two ways:
 - The system author can post in a direct channel after the connection is removed.
 - A message by the system author can be edited and deleted through the admin API only.
 - When the operator edits a message, the original `author_id` is kept.
-- Every write through the admin API is logged with the operator username, the route, the affected ids, and `as_bot_id` when it is present.
+- The server logs each successful write through the admin API with the operator username, the route, the affected ids, and `as_bot_id` when it is present.
 
 ## 13. Admin UI (phase 2)
 

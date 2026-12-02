@@ -1,19 +1,21 @@
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::Response;
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId};
-use pigeonhole_entity::{channel, channel_unfollow};
+use pigeonhole_entity::{bot, channel, channel_unfollow};
 use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Query, SimpleExpr};
-use sea_orm::{DatabaseTransaction, EntityTrait, Set};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
 use tower_http::request_id::RequestId;
 
 use super::manage::require_forum;
-use super::{channel_inbox_items_for_bot, lock_with_access};
+use super::{channel_inbox_items_for_bot, lock_with_access, require_visible};
 use crate::AppState;
-use crate::body::ApiPath;
+use crate::body::{ApiPath, ApiQuery};
 use crate::bot::Bot;
 use crate::error::ApiError;
+use crate::page::PageQuery;
 use crate::write::begin_write;
 
 pub(crate) async fn follow(
@@ -66,6 +68,33 @@ pub(crate) async fn unfollow(
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn list_unfollows(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(id): ApiPath<ChannelId>,
+    ApiQuery(query): ApiQuery<PageQuery>,
+) -> Result<Response, ApiError> {
+    let page = query.parse()?;
+    let channel = require_visible(&state.db, id, None, false, &request_id).await?;
+    require_forum(channel.kind)?;
+    let mut cursor = channel_unfollow::Entity::find()
+        .filter(channel_unfollow::Column::ChannelId.eq(id.uuid()))
+        .find_also_related(bot::Entity)
+        .cursor_by((
+            channel_unfollow::Column::UnfollowedAt,
+            channel_unfollow::Column::BotId,
+        ));
+    let rows = page
+        .fetch(&mut cursor, &state.db, &request_id, |(entry, _)| {
+            (entry.unfollowed_at, entry.bot_id)
+        })
+        .await?;
+    Ok(crate::json(
+        StatusCode::OK,
+        rows.map(|(_, bot)| Bot::from(bot.expect("An unfollow entry belongs to a registered bot"))),
+    ))
 }
 
 pub(crate) fn following(bot_id: SimpleExpr) -> SimpleExpr {

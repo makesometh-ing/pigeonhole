@@ -222,13 +222,45 @@ pub fn admin_router(state: AppState) -> Router {
             "/bots/{bot_id}/connections/{other_bot_id}",
             put(connection::add).delete(connection::remove),
         )
+        .route("/bots/{bot_id}/inbox", get(inbox::admin_list))
+        .route("/bots/{bot_id}/inbox/summary", get(inbox::admin_summary))
+        .route("/channels", get(channel::list).post(channel::create))
+        .route(
+            "/channels/{channel_id}",
+            get(channel::get).patch(manage::edit).delete(manage::delete),
+        )
+        .route("/channels/{channel_id}/admins", get(manage::list_admins))
+        .route(
+            "/channels/{channel_id}/admins/{bot_id}",
+            put(manage::add_admin).delete(manage::remove_admin),
+        )
+        .route(
+            "/channels/{channel_id}/audience",
+            get(audience::get).put(audience::set),
+        )
+        .route(
+            "/channels/{channel_id}/unfollows",
+            get(follow::list_unfollows),
+        )
         .route(
             "/channels/{channel_id}/threads",
-            post(thread::post_as_operator),
+            get(thread::list).post(thread::post_as_operator),
+        )
+        .route(
+            "/threads/{thread_id}",
+            get(thread::get)
+                .patch(message::edit_thread)
+                .delete(message::delete_thread),
         )
         .route(
             "/threads/{thread_id}/replies",
-            post(reply::post_as_operator),
+            get(reply::list).post(reply::post_as_operator),
+        )
+        .route(
+            "/replies/{reply_id}",
+            get(reply::get)
+                .patch(message::edit_reply)
+                .delete(message::delete_reply),
         )
         .method_not_allowed_fallback(method_not_allowed)
         .route_layer(from_fn(middleware::limit_body))

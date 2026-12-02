@@ -50,6 +50,18 @@ pub(crate) async fn list(
     list_response(bot::Entity::find(), &page, &state.db, &request_id).await
 }
 
+pub(crate) async fn require_registered(
+    db: &impl ConnectionTrait,
+    id: BotId,
+    request_id: &RequestId,
+) -> Result<bot::Model, ApiError> {
+    bot::Entity::find_by_id(id.uuid())
+        .one(db)
+        .await
+        .map_err(|error| ApiError::internal(request_id, error))?
+        .ok_or_else(ApiError::bot_not_found)
+}
+
 pub(crate) async fn list_response(
     bots: Select<bot::Entity>,
     page: &PageRequest,

@@ -5,15 +5,17 @@ use axum::response::Response;
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::channel;
-use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter};
+use sea_orm::sea_query::{Expr, LockType, OnConflict};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect,
+};
 use serde::Deserialize;
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::bot::Bot;
-use crate::channel::get_for_caller;
+use crate::channel::read;
 use crate::connection;
 use crate::write::begin_write;
 use crate::{body::ApiJson, error::ApiError};
@@ -38,7 +40,7 @@ pub(crate) async fn open(
     let (status, id) = open_channel(&transaction, pair)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = get_for_caller(&transaction, id, caller.id)
+    let channel = read(&transaction, id, Some(caller.id))
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
@@ -68,28 +70,33 @@ async fn open_channel(
         updated_at: now,
         deleted_at: None,
     };
-    let inserted = channel::Entity::insert(row.into_active_model())
-        .on_conflict(
-            OnConflict::columns([channel::Column::DmBotLow, channel::Column::DmBotHigh])
-                .target_and_where(Expr::cust("kind = 'direct' AND deleted_at IS NULL"))
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(transaction)
-        .await?;
-    if inserted == 1 {
-        return Ok((StatusCode::CREATED, id));
-    }
+    loop {
+        let inserted = channel::Entity::insert(row.clone().into_active_model())
+            .on_conflict(
+                OnConflict::columns([channel::Column::DmBotLow, channel::Column::DmBotHigh])
+                    .target_and_where(Expr::cust("kind = 'direct' AND deleted_at IS NULL"))
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec_without_returning(transaction)
+            .await?;
+        if inserted == 1 {
+            return Ok((StatusCode::CREATED, id));
+        }
 
-    // The insert waits for a concurrent insert of the same pair to commit.
-    // Read the channel in a new statement to see that commit.
-    let existing = channel::Entity::find()
-        .filter(channel::Column::Kind.eq(channel::ChannelKind::Direct))
-        .filter(channel::Column::DeletedAt.is_null())
-        .filter(channel::Column::DmBotLow.eq(low.uuid()))
-        .filter(channel::Column::DmBotHigh.eq(high.uuid()))
-        .one(transaction)
-        .await?
-        .ok_or_else(|| DbErr::RecordNotFound("Direct channel not found after insert.".into()))?;
-    Ok((StatusCode::OK, ChannelId::from_uuid(existing.id)))
+        // The insert found an existing direct channel for the pair.
+        // Lock it until this transaction ends.
+        // If the operator has already deleted it, no row is found and the loop inserts again.
+        let existing = channel::Entity::find()
+            .filter(channel::Column::Kind.eq(channel::ChannelKind::Direct))
+            .filter(channel::Column::DeletedAt.is_null())
+            .filter(channel::Column::DmBotLow.eq(low.uuid()))
+            .filter(channel::Column::DmBotHigh.eq(high.uuid()))
+            .lock(LockType::KeyShare)
+            .one(transaction)
+            .await?;
+        if let Some(existing) = existing {
+            return Ok((StatusCode::OK, ChannelId::from_uuid(existing.id)));
+        }
+    }
 }

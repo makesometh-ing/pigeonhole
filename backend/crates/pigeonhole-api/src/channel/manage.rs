@@ -14,11 +14,12 @@ use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 
 use super::{
-    get_for_caller, lock_with_access, remove_inaccessible_inbox_items_for_bot, require_access,
+    lock_live, lock_with_access, read, remove_inaccessible_inbox_items_for_bot, require_visible,
 };
 use crate::AppState;
+use crate::auth::Access;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
-use crate::bot::{Bot, timestamp};
+use crate::bot::{Bot, require_registered, timestamp};
 use crate::error::ApiError;
 use crate::page::PageQuery;
 use crate::write::begin_write;
@@ -56,14 +57,20 @@ impl From<(channel_admin::Model, bot::Model)> for ChannelAdmin {
 
 pub(crate) async fn edit(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
     ApiJson(request): ApiJson<UpdateChannel>,
 ) -> Result<Response, ApiError> {
     request.validate()?;
-    let (transaction, channel) =
-        begin_admin_write(&state, id, caller.id, LockType::NoKeyUpdate, &request_id).await?;
+    let (transaction, channel) = begin_admin_write(
+        &state,
+        id,
+        access.bot_id(),
+        LockType::NoKeyUpdate,
+        &request_id,
+    )
+    .await?;
     let mut edit = channel.into_active_model();
     if let Some(title) = request.title {
         edit.title = Set(Some(title));
@@ -75,7 +82,7 @@ pub(crate) async fn edit(
     edit.update(&transaction)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let response = get_for_caller(&transaction, id, caller.id)
+    let response = read(&transaction, id, access.bot_id())
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
@@ -83,17 +90,25 @@ pub(crate) async fn edit(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&id]);
     Ok(crate::json(StatusCode::OK, response))
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
 ) -> Result<StatusCode, ApiError> {
-    let (transaction, channel) =
-        begin_admin_write(&state, id, caller.id, LockType::Update, &request_id).await?;
+    let (transaction, channel) = if let Some(caller) = access.bot_id() {
+        begin_admin_write(&state, id, Some(caller), LockType::Update, &request_id).await?
+    } else {
+        let transaction = begin_write(&state.db)
+            .await
+            .map_err(|error| ApiError::internal(&request_id, error))?;
+        let channel = lock_live(&transaction, id, LockType::Update, &request_id).await?;
+        (transaction, channel)
+    };
     let now = Utc::now();
     let mut edit = channel.into_active_model();
     edit.deleted_at = Set(Some(now));
@@ -102,6 +117,7 @@ pub(crate) async fn delete(
         .map_err(|error| ApiError::internal(&request_id, error))?;
     message::Entity::update_many()
         .col_expr(message::Column::DeletedAt, Expr::val(now))
+        .col_expr(message::Column::ReplyCount, Expr::val(0))
         .filter(message::Column::ChannelId.eq(id.uuid()))
         .filter(message::Column::DeletedAt.is_null())
         .exec(&transaction)
@@ -116,18 +132,19 @@ pub(crate) async fn delete(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&id]);
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn list_admins(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let page = query.parse()?;
-    let channel = require_access(&state.db, id, caller.id, &request_id).await?;
+    let channel = require_visible(&state.db, id, access.bot_id(), false, &request_id).await?;
     require_forum(channel.kind)?;
     let mut cursor = channel_admin::Entity::find()
         .filter(channel_admin::Column::ChannelId.eq(id.uuid()))
@@ -151,17 +168,13 @@ pub(crate) async fn list_admins(
 
 pub(crate) async fn add_admin(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath((id, bot_id)): ApiPath<(ChannelId, BotId)>,
 ) -> Result<Response, ApiError> {
     let (transaction, _) =
-        begin_admin_write(&state, id, caller.id, LockType::Update, &request_id).await?;
-    let bot = bot::Entity::find_by_id(bot_id.uuid())
-        .one(&transaction)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .ok_or_else(ApiError::bot_not_found)?;
+        begin_admin_write(&state, id, access.bot_id(), LockType::Update, &request_id).await?;
+    let bot = require_registered(&transaction, bot_id, &request_id).await?;
     let existing = channel_admin::Entity::find_by_id((id.uuid(), bot_id.uuid()))
         .one(&transaction)
         .await
@@ -183,17 +196,18 @@ pub(crate) async fn add_admin(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&id, &bot_id]);
     Ok(crate::json(status, ChannelAdmin::from((role, bot))))
 }
 
 pub(crate) async fn remove_admin(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath((id, bot_id)): ApiPath<(ChannelId, BotId)>,
 ) -> Result<StatusCode, ApiError> {
     let (transaction, _) =
-        begin_admin_write(&state, id, caller.id, LockType::Update, &request_id).await?;
+        begin_admin_write(&state, id, access.bot_id(), LockType::Update, &request_id).await?;
     let another_admin = channel_admin::Entity::find()
         .filter(channel_admin::Column::ChannelId.eq(id.uuid()))
         .filter(channel_admin::Column::BotId.ne(bot_id.uuid()))
@@ -217,26 +231,33 @@ pub(crate) async fn remove_admin(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
+    access.audit(&state, &[&id, &bot_id]);
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub(super) async fn begin_admin_write(
     state: &AppState,
     id: ChannelId,
-    caller: BotId,
+    caller: Option<BotId>,
     lock: LockType,
     request_id: &RequestId,
 ) -> Result<(DatabaseTransaction, channel::Model), ApiError> {
     let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(request_id, error))?;
-    let channel = lock_with_access(&transaction, id, caller, lock, request_id).await?;
+    let channel = if let Some(caller) = caller {
+        lock_with_access(&transaction, id, caller, lock, request_id).await?
+    } else {
+        lock_live(&transaction, id, lock, request_id).await?
+    };
     require_forum(channel.kind)?;
-    channel_admin::Entity::find_by_id((id.uuid(), caller.uuid()))
-        .one(&transaction)
-        .await
-        .map_err(|error| ApiError::internal(request_id, error))?
-        .ok_or_else(ApiError::channel_admin_required)?;
+    if let Some(caller) = caller {
+        channel_admin::Entity::find_by_id((id.uuid(), caller.uuid()))
+            .one(&transaction)
+            .await
+            .map_err(|error| ApiError::internal(request_id, error))?
+            .ok_or_else(ApiError::channel_admin_required)?;
+    }
     Ok((transaction, channel))
 }
 

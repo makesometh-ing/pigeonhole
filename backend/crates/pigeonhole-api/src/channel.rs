@@ -3,6 +3,7 @@ pub(crate) mod follow;
 pub(crate) mod manage;
 
 use std::collections::HashSet;
+use std::fmt::Display;
 
 use axum::Extension;
 use axum::extract::State;
@@ -23,8 +24,9 @@ use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
-use crate::bot::{Bot, optional_timestamp, timestamp};
+use crate::auth::Access;
+use crate::body::{ApiJson, ApiPath, ApiQuery, parse_id, present, text_error};
+use crate::bot::{optional_timestamp, require_registered, timestamp};
 use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
 use crate::write::begin_write;
@@ -54,8 +56,8 @@ pub(crate) struct Channel {
     thread_count: i64,
     #[serde(serialize_with = "optional_timestamp")]
     last_message_at: Option<DateTime<Utc>>,
-    is_admin: bool,
-    following: bool,
+    is_admin: Option<bool>,
+    following: Option<bool>,
     #[serde(serialize_with = "timestamp")]
     created_at: DateTime<Utc>,
     #[serde(serialize_with = "timestamp")]
@@ -89,6 +91,8 @@ impl From<ChannelRow> for Channel {
 #[derive(Deserialize)]
 pub(crate) struct ChannelQuery {
     kind: Option<String>,
+    bot_id: Option<String>,
+    include_deleted: Option<String>,
     #[serde(flatten)]
     page: PageQuery,
 }
@@ -98,13 +102,13 @@ struct ChannelRow {
     #[sea_orm(nested)]
     channel: channel::Model,
     thread_count: i64,
-    is_admin: bool,
-    following: bool,
+    is_admin: Option<bool>,
+    following: Option<bool>,
 }
 
 pub(crate) async fn list(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiQuery(query): ApiQuery<ChannelQuery>,
 ) -> Result<Response, ApiError> {
@@ -115,7 +119,16 @@ pub(crate) async fn list(
         Some("direct") => Some(channel::ChannelKind::Direct),
         Some(_) => return Err(ApiError::invalid_field("kind", "Must be forum or direct.")),
     };
-    let mut channels = channel_responses(caller.id);
+    let include_deleted = access.include_deleted(query.include_deleted.as_deref())?;
+    let caller = access.bot_id();
+    let mut channels = channel_responses(caller, include_deleted);
+    if caller.is_none()
+        && let Some(value) = query.bot_id
+    {
+        let bot_id: BotId = parse_id(&value, "bot_id")?;
+        require_registered(&state.db, bot_id, &request_id).await?;
+        channels = channels.filter(access_condition(Expr::val(bot_id.uuid())));
+    }
     if let Some(kind) = kind {
         channels = channels.filter(channel::Column::Kind.eq(kind));
     }
@@ -130,23 +143,23 @@ pub(crate) async fn list(
 
 pub(crate) async fn get(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
 ) -> Result<Response, ApiError> {
-    let response = get_for_caller(&state.db, id, caller.id)
+    let response = read(&state.db, id, access.bot_id())
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
     Ok(super::json(StatusCode::OK, response))
 }
 
-pub(crate) async fn get_for_caller(
+pub(crate) async fn read(
     db: &impl ConnectionTrait,
     id: ChannelId,
-    caller: BotId,
+    caller: Option<BotId>,
 ) -> Result<Option<Channel>, DbErr> {
-    channel_responses(caller)
+    channel_responses(caller, false)
         .filter(channel::Column::Id.eq(id.uuid()))
         .into_model::<ChannelRow>()
         .one(db)
@@ -154,7 +167,7 @@ pub(crate) async fn get_for_caller(
         .map(|row| row.map(Channel::from))
 }
 
-fn channel_responses(caller: BotId) -> Select<channel::Entity> {
+fn channel_responses(caller: Option<BotId>, include_deleted: bool) -> Select<channel::Entity> {
     let threads = Query::select()
         .expr(message::Column::Id.count())
         .from(message::Entity)
@@ -165,27 +178,33 @@ fn channel_responses(caller: BotId) -> Select<channel::Entity> {
         .and_where(message::Column::Kind.eq(message::MessageKind::Thread))
         .and_where(message::Column::DeletedAt.is_null())
         .to_owned();
-    accessible_channels(caller)
-        .expr_as(Expr::from(threads), "thread_count")
-        .expr_as(
-            Expr::exists(channel_admins(Expr::val(caller.uuid()))),
-            "is_admin",
-        )
-        .expr_as(follow::following(Expr::val(caller.uuid())), "following")
+    let channels =
+        visible_channels(caller, include_deleted).expr_as(Expr::from(threads), "thread_count");
+    if let Some(caller) = caller {
+        channels
+            .expr_as(
+                Expr::exists(channel_admins(Expr::val(caller.uuid()))),
+                "is_admin",
+            )
+            .expr_as(follow::following(Expr::val(caller.uuid())), "following")
+    } else {
+        channels
+            .expr_as(Expr::val(None::<bool>), "is_admin")
+            .expr_as(Expr::val(None::<bool>), "following")
+    }
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Extension(caller): Extension<Bot>,
+    Extension(access): Extension<Access>,
     Extension(request_id): Extension<RequestId>,
     ApiJson(request): ApiJson<CreateChannel>,
 ) -> Result<Response, ApiError> {
     let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let (admin_ids, audience_ids) = request
-        .validate(&transaction, caller.id, &request_id)
-        .await?;
+    let caller = access.bot_id();
+    let (admin_ids, audience_ids) = request.validate(&transaction, caller, &request_id).await?;
 
     let row = insert_channel(&transaction, request, &admin_ids, &audience_ids)
         .await
@@ -197,9 +216,19 @@ pub(crate) async fn create(
     let response = Channel::from(ChannelRow {
         channel: row,
         thread_count: 0,
-        is_admin: true,
-        following: true,
+        is_admin: caller.map(|_| true),
+        following: caller.map(|_| true),
     });
+    if caller.is_none() {
+        let mut ids: Vec<&dyn Display> = vec![&response.id];
+        ids.extend(
+            admin_ids
+                .iter()
+                .chain(&audience_ids)
+                .map(|id| id as &dyn Display),
+        );
+        access.audit(&state, &ids);
+    }
     Ok(super::json(StatusCode::CREATED, response))
 }
 
@@ -284,7 +313,17 @@ pub(crate) async fn require_access(
     caller: BotId,
     request_id: &RequestId,
 ) -> Result<channel::Model, ApiError> {
-    accessible_channels(caller)
+    require_visible(db, channel_id, Some(caller), false, request_id).await
+}
+
+pub(crate) async fn require_visible(
+    db: &impl ConnectionTrait,
+    channel_id: ChannelId,
+    caller: Option<BotId>,
+    include_deleted: bool,
+    request_id: &RequestId,
+) -> Result<channel::Model, ApiError> {
+    visible_channels(caller, include_deleted)
         .filter(channel::Column::Id.eq(channel_id.uuid()))
         .one(db)
         .await
@@ -338,8 +377,18 @@ pub(crate) async fn lock_for_message_write(
     .await
 }
 
-pub(crate) fn accessible_channels(caller: BotId) -> Select<channel::Entity> {
-    channel::Entity::find().filter(access_condition(Expr::val(caller.uuid())))
+pub(crate) fn visible_channels(
+    caller: Option<BotId>,
+    include_deleted: bool,
+) -> Select<channel::Entity> {
+    let mut channels = channel::Entity::find();
+    if !include_deleted {
+        channels = channels.filter(channel::Column::DeletedAt.is_null());
+    }
+    if let Some(caller) = caller {
+        channels = channels.filter(access_condition(Expr::val(caller.uuid())));
+    }
+    channels
 }
 
 pub(crate) fn bots_with_access(id: ChannelId) -> SelectStatement {
@@ -347,6 +396,7 @@ pub(crate) fn bots_with_access(id: ChannelId) -> SelectStatement {
         .from(bot::Entity)
         .from(channel::Entity)
         .and_where(channel::Column::Id.eq(id.uuid()))
+        .and_where(channel::Column::DeletedAt.is_null())
         .cond_where(access_condition(Expr::col((bot::Entity, bot::Column::Id))))
         .to_owned()
 }
@@ -390,24 +440,20 @@ fn bot_without_access(mut bots_with_access: SelectStatement) -> SimpleExpr {
 }
 
 fn access_condition(bot_id: SimpleExpr) -> Condition {
-    Condition::all()
-        .add(channel::Column::DeletedAt.is_null())
+    Condition::any()
         .add(
-            Condition::any()
-                .add(
-                    bot_id
-                        .clone()
-                        .eq(Expr::col((channel::Entity, channel::Column::DmBotLow))),
-                )
-                .add(
-                    bot_id
-                        .clone()
-                        .eq(Expr::col((channel::Entity, channel::Column::DmBotHigh))),
-                )
-                .add(channel::Column::Audience.eq(channel::Audience::Everyone))
-                .add(Expr::exists(audience_bots(bot_id.clone())))
-                .add(Expr::exists(channel_admins(bot_id))),
+            bot_id
+                .clone()
+                .eq(Expr::col((channel::Entity, channel::Column::DmBotLow))),
         )
+        .add(
+            bot_id
+                .clone()
+                .eq(Expr::col((channel::Entity, channel::Column::DmBotHigh))),
+        )
+        .add(channel::Column::Audience.eq(channel::Audience::Everyone))
+        .add(Expr::exists(audience_bots(bot_id.clone())))
+        .add(Expr::exists(channel_admins(bot_id)))
 }
 
 fn audience_bots(bot_id: SimpleExpr) -> SelectStatement {
@@ -443,7 +489,7 @@ impl CreateChannel {
     async fn validate(
         &self,
         transaction: &DatabaseTransaction,
-        caller: BotId,
+        caller: Option<BotId>,
         request_id: &RequestId,
     ) -> Result<(Vec<BotId>, Vec<BotId>), ApiError> {
         let mut errors: Vec<_> = [
@@ -455,26 +501,34 @@ impl CreateChannel {
         .into_iter()
         .flatten()
         .collect();
-        let mut admin_ids: Vec<_> = self
-            .admin_ids
+        let requested_admins = &self.admin_ids;
+        let mut admin_ids: Vec<_> = requested_admins
             .iter()
             .copied()
-            .filter(|id| *id != caller)
+            .filter(|id| Some(*id) != caller)
             .collect();
         admin_ids.sort_unstable();
-        if self.admin_ids.len() > 256 {
-            errors.push(FieldError {
-                field: "admin_ids".to_owned(),
-                problem: "At most 256 bot ids can be provided.".into(),
-            });
+        let admin_error = if caller.is_none() && requested_admins.is_empty() {
+            Some("At least one channel admin is required.")
+        } else if requested_admins.len() > 256 {
+            Some("At most 256 bot ids can be provided.")
         } else if admin_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            Some(if caller.is_some() {
+                "Ids of other bots must be unique."
+            } else {
+                "Bot ids must be unique."
+            })
+        } else {
+            None
+        };
+        if let Some(problem) = admin_error {
             errors.push(FieldError {
                 field: "admin_ids".to_owned(),
-                problem: "Ids of other bots must be unique.".into(),
+                problem: problem.into(),
             });
         } else {
             errors.extend(
-                registration_errors(transaction, &self.admin_ids, "admin_ids", request_id).await?,
+                registration_errors(transaction, requested_admins, "admin_ids", request_id).await?,
             );
         }
         let audience_ids = match self.audience.ids("audience.bot_ids") {
@@ -490,7 +544,7 @@ impl CreateChannel {
             }
         };
         if errors.is_empty() {
-            admin_ids.push(caller);
+            admin_ids.extend(caller);
             Ok((admin_ids, audience_ids))
         } else {
             Err(ApiError::validation(errors))
