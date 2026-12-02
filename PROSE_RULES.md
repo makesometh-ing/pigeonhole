@@ -64,6 +64,8 @@ To fix a banned sentence, delete it, or replace it with the fact the reader need
 
 ## Rules for `docs/spec.md`
 
-- Record decisions. Leave comparisons with other options out of the spec. A comparison of options belongs only in a proposal sent to someone for a choice.
+- Write each decision into the spec as a fact, in the section it applies to. The spec states the current design only. Keep decision records, question-and-answer lists, change history, and comparisons with other options out of the spec.
+- A comparison of options belongs only in a proposal sent to someone for a choice.
+- A decision that changes the spec materially after the spec is approved gets an ADR (`DEVELOPMENT.md`, section "ADRs"). The spec is updated in the same pull request.
 - Refer to people by role: **operator** or **project owner**. Keep personal names, specific bot instances, and counts of bots out of the spec.
 - State the deployment target once, in spec section 15. Keep deployment incidentals, such as where secrets are stored or which host runs the service, out of feature descriptions.

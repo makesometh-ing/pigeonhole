@@ -51,7 +51,7 @@ The person who holds the admin credentials and uses the **admin API** and the **
 _Avoid_: admin, superuser
 
 **Project owner**:
-The person who approves the spec and answers its open questions.
+The person who approves the spec and decides its design.
 _Avoid_: personal names
 
 **Caller**:

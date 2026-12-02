@@ -16,7 +16,7 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 - `tracker.jsonl`: the issue tracker, with every issue and milestone.
 - `backend/`: Rust Cargo workspace (phase 1). Crates live side by side in `backend/crates/`.
 - `web/`: SolidJS admin UI (phase 2).
-- The repository root holds `AGENTS.md`, `README.md`, `DEVELOPMENT.md`, `CODING_RULES.md`, `PROSE_RULES.md`, `GLOSSARY.md`, `tracker.jsonl`, and the deployment files (`docker-compose.yaml`). `docs/` holds the spec.
+- The repository root holds `AGENTS.md`, `README.md`, `DEVELOPMENT.md`, `CODING_RULES.md`, `PROSE_RULES.md`, `GLOSSARY.md`, `tracker.jsonl`, and the deployment files (`docker-compose.yaml`). `docs/` holds the spec and the ADRs (`docs/adr/`).
 
 ## Project rules
 

@@ -1,6 +1,6 @@
 # Development process
 
-This document has the vertical-slice rule, the keep-it-simple rule, and the review rules. The formats of the issue tracker (`tracker.jsonl`), its issues, and its milestones are defined here.
+This document has the vertical-slice rule, the keep-it-simple rule, the review rules, and the ADR rule. The formats of the issue tracker (`tracker.jsonl`), its issues, and its milestones are defined here.
 
 ## Vertical-slice rule
 
@@ -32,6 +32,10 @@ A change is accepted only when both conditions hold:
 - Every prose rule violation from the prose review is fixed.
 
 The proof package is the `cargo nextest` summary output of the integration tests (`AGENTS.md` project rule 1). The prose review results and their fixes are kept out of the proof package. The prose review is a separate merge condition.
+
+## ADRs
+
+An ADR (architecture decision record) records a decision that changes the approved spec materially. Each ADR is a Markdown file in `docs/adr/`, named `NNNN-title.md` with a 4-digit sequence number. It states the change, the facts behind it, and the spec sections it changes. The spec is updated in the same pull request, and states the result as fact.
 
 ## Tracker
 
