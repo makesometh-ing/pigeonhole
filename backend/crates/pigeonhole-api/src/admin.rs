@@ -10,14 +10,13 @@ use pigeonhole_domain::BotId;
 use pigeonhole_entity::{api_key, bot};
 use rand::{TryRng, rngs::SysRng};
 use sea_orm::{DatabaseConnection, DbErr, EntityTrait, IntoActiveModel, Set, TransactionTrait};
-use serde::{Deserialize, Deserializer, Serialize};
-use std::borrow::Cow;
+use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::auth::{API_KEY_PREFIX, key_hash};
-use crate::body::ApiJson;
+use crate::body::{ApiJson, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::{ApiError, FieldError};
 
@@ -42,7 +41,7 @@ struct AdminToken {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateBot {
     display_name: String,
-    #[serde(default, deserialize_with = "description")]
+    #[serde(default, deserialize_with = "present")]
     description: Option<String>,
 }
 
@@ -146,21 +145,15 @@ async fn insert_bot(
 impl CreateBot {
     fn validate(&self) -> Result<(), ApiError> {
         let mut errors = Vec::new();
-        if let Some(problem) = text_problem(&self.display_name, 1, 80) {
-            errors.push(FieldError {
-                field: "display_name".to_owned(),
-                problem,
-            });
+        if let Some(error) = text_error("display_name", &self.display_name, 1, 80) {
+            errors.push(error);
         }
-        if let Some(problem) = self
+        if let Some(error) = self
             .description
             .as_deref()
-            .and_then(|value| text_problem(value, 0, 1000))
+            .and_then(|value| text_error("description", value, 0, 1000))
         {
-            errors.push(FieldError {
-                field: "description".to_owned(),
-                problem,
-            });
+            errors.push(error);
         }
         if errors.is_empty() {
             Ok(())
@@ -168,18 +161,6 @@ impl CreateBot {
             Err(ApiError::validation(errors))
         }
     }
-}
-
-fn text_problem(value: &str, min: usize, max: usize) -> Option<Cow<'static, str>> {
-    if value.contains('\0') {
-        return Some("Must not contain U+0000.".into());
-    }
-    (!(min..=max).contains(&value.chars().count()))
-        .then(|| format!("Must contain {min} to {max} Unicode code points.").into())
-}
-
-fn description<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 fn credential_response(value: impl Serialize) -> Response {

@@ -6,10 +6,12 @@ mod admin;
 mod auth;
 mod body;
 mod bot;
+mod channel;
 mod error;
 mod health;
 mod middleware;
 pub mod operator;
+mod thread;
 
 use axum::Router;
 use axum::http::{StatusCode, header};
@@ -54,7 +56,11 @@ pub fn health_router(state: AppState) -> Router {
 
 /// Builds the REST API routes with Bearer authentication.
 pub fn public_router(state: AppState) -> Router {
-    let routes = Router::new().route("/me", get(bot::me));
+    let routes = Router::new()
+        .route("/me", get(bot::me))
+        .route("/channels", post(channel::create))
+        .route("/channels/{channel_id}/threads", post(thread::post))
+        .with_state(state.clone());
     Router::new().nest("/api/v1/public", with_bot_auth(state, routes))
 }
 

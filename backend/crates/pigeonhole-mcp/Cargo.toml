@@ -12,6 +12,7 @@ axum.workspace = true
 form_urlencoded.workspace = true
 percent-encoding.workspace = true
 rmcp = { workspace = true, features = ["macros", "server", "transport-streamable-http-server"] }
+schemars.workspace = true
 serde_json.workspace = true
 tower = { workspace = true, features = ["util"] }
 tracing.workspace = true

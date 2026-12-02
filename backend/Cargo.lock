@@ -2301,6 +2301,7 @@ dependencies = [
  "form_urlencoded",
  "percent-encoding",
  "rmcp",
+ "schemars 1.2.3",
  "serde_json",
  "tower",
  "tracing",

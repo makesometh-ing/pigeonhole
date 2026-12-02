@@ -3,6 +3,7 @@
 //! The service and HTTP integration tests call [`migrate`] before accepting requests.
 
 mod m20261202_000001_bots;
+mod m20261202_000002_channels;
 
 use sea_orm_migration::sea_orm::{DatabaseConnection, DbErr};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -12,7 +13,10 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261202_000001_bots::Migration)]
+        vec![
+            Box::new(m20261202_000001_bots::Migration),
+            Box::new(m20261202_000002_channels::Migration),
+        ]
     }
 }
 

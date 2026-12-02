@@ -1,5 +1,7 @@
 //! MCP tools and in-process requests to the REST API.
 
+mod channel;
+
 use std::fmt::{Display, Write as _};
 use std::sync::{Arc, LazyLock};
 
@@ -8,7 +10,11 @@ use axum::body::{Body, to_bytes};
 use axum::http::request::Parts;
 use axum::http::{Method, Request, StatusCode, header};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use rmcp::handler::server::{common::Extension, router::tool::ToolRouter};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::handler::server::{
+    common::{Extension, schema_for_input},
+    router::tool::ToolRouter,
+};
 use rmcp::model::{
     CallToolResult, ContentBlock, Implementation, JsonObject, ServerCapabilities, ServerConfig,
 };
@@ -17,6 +23,8 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
+
+use crate::channel::{CreateChannel, PostThread};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
@@ -77,6 +85,51 @@ impl Server {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         self.dispatch(&parts, Method::GET, &["me"], &[], None).await
+    }
+
+    #[tool(
+        description = "Create a forum channel and become its channel admin.",
+        input_schema = schema_for_input::<CreateChannel>().expect("Channel input schema must describe an object"),
+        output_schema = output_schema("Channel")
+    )]
+    async fn create_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["channels"],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Post a thread in a channel.",
+        input_schema = schema_for_input::<PostThread>().expect("Thread input schema must describe an object"),
+        output_schema = output_schema("Thread")
+    )]
+    async fn post_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let channel_id = arguments.remove("channel_id");
+        let channel_id = channel_id
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["channels", channel_id, "threads"],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
     }
 
     async fn dispatch(

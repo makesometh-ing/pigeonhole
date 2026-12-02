@@ -54,6 +54,10 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Route not found.")
     }
 
+    pub(crate) fn channel_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Channel not found.")
+    }
+
     pub(crate) fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
