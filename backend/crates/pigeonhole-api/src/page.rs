@@ -8,8 +8,12 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
-const DEFAULT_LIMIT: u64 = 50;
-const MAX_LIMIT: u64 = 200;
+/// Number of results to return when the client omits the limit.
+pub const DEFAULT_LIMIT: u64 = 50;
+/// Maximum number of results a client can request in one page.
+pub const MAX_LIMIT: u64 = 200;
+/// Minimum number of results a client can request in one page.
+pub const MIN_LIMIT: u64 = 1;
 
 #[derive(Deserialize)]
 pub(crate) struct PageQuery {
@@ -121,7 +125,7 @@ impl PageQuery {
         limit
             .parse()
             .ok()
-            .filter(|limit| (1..=MAX_LIMIT).contains(limit))
+            .filter(|limit| (MIN_LIMIT..=MAX_LIMIT).contains(limit))
             .ok_or_else(|| ApiError::invalid_field("limit", "Must be an integer from 1 to 200."))
     }
 

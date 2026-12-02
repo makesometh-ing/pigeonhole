@@ -23,7 +23,7 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-const SCHEMA: &str = include_str!("../../../../schema/pigeonhole.v1.schema.json");
+pub(super) const SCHEMA: &str = include_str!("../../../../schema/pigeonhole.v1.schema.json");
 pub(crate) const DATABASE_PASSWORD: &str = "fixture-postgres-password";
 pub(crate) const ADMIN_USERNAME: &str = "operator";
 pub(crate) const ADMIN_PASSWORD: &str = "éééééééééééééééé";

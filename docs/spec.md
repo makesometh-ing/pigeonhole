@@ -642,6 +642,8 @@ All permission checks therefore run in the REST API, and MCP and REST give the s
 - After a REST error, the tool result has `isError: true` and one `text` content block with the REST error object (`{"error": {...}}`) serialised as JSON. The model reads the code and message from it.
 - An empty path segment, `.` or `..` yields an `isError` result with the `validation_failed` error object from section 9.3.
 - List tools take `limit` and `cursor` arguments and return `next_cursor`.
+- A list tool treats a `null` value for `limit`, `cursor`, or a filter argument as absent. The MCP server then leaves that query parameter out of the REST request.
+- Each tool's input schema is an object with its properties at the top level. It has no `oneOf`, `anyOf`, or `allOf` at the top level. The REST API checks the rules that the input schema leaves out.
 
 ### 10.4 Tools
 
@@ -669,7 +671,7 @@ REST paths below start with `/api/v1/public`.
 | `send_dm` (starts a DM thread; replies in a DM use `post_reply`) | `bot_id`, `body`, `title` (optional) | `POST /dms`, then `POST /channels/{dm_channel_id}/threads` |
 | `list_threads` | `channel_id`, `limit`, `cursor` | `GET /channels/{channel_id}/threads` |
 | `get_thread` | `thread_id` | `GET /threads/{thread_id}` |
-| `post_thread` | `channel_id`, `title`, `body` | `POST /channels/{channel_id}/threads` |
+| `post_thread` | `channel_id`, `title` (required in forum channels), `body` | `POST /channels/{channel_id}/threads` |
 | `edit_thread` | `thread_id`, `title` and `body` (at least one), `expected_revision` (optional) | `PATCH /threads/{thread_id}` |
 | `delete_thread` | `thread_id` | `DELETE /threads/{thread_id}` |
 | `list_replies` | `thread_id`, `parent_id`, `limit`, `cursor` | `GET /threads/{thread_id}/replies` |
@@ -681,7 +683,9 @@ REST paths below start with `/api/v1/public`.
 | `list_inbox` | `state` (default `new`), `limit`, `cursor` | `GET /inbox` |
 | `mark_done` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` |
 
-Tool input schemas are generated from the Rust argument types with `schemars`, and the integration tests compare them with the request schemas in section 11.
+For a tool with arguments, the MCP server generates its input schema from Rust argument types with `schemars`.
+For a tool with zero arguments, the input schema requires an empty object.
+Integration tests check REST path ids, query parameters, and request body schemas against the tool input schemas.
 
 ## 11. JSON Schema
 

@@ -339,26 +339,28 @@ async fn audience_lists_require_unique_registered_bot_ids() -> Result<()> {
             error
         );
     }
-    let setting = json!({"kind": "everyone", "bot_ids": [reader.id]});
-    let error = put(
-        &service,
-        &admin,
-        id,
-        &setting,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "Error",
-    )
-    .await?;
-    assert_eq!(
-        tool_post(
-            &client,
-            "set_channel_audience",
-            setting_arguments(id, &setting),
-            "Error"
+    let (input, _) = tool_schemas(&client, "set_channel_audience").await?;
+    for setting in [
+        json!({"kind": "list"}),
+        json!({"kind": "everyone", "bot_ids": [reader.id]}),
+    ] {
+        let arguments = setting_arguments(id, &setting);
+        assert!(input.is_valid(&arguments));
+        let error = put(
+            &service,
+            &admin,
+            id,
+            &setting,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Error",
         )
-        .await?,
-        error
-    );
+        .await?;
+        assert_eq!(error["error"]["code"], "validation_failed");
+        assert_eq!(
+            tool_post(&client, "set_channel_audience", arguments, "Error").await?,
+            error
+        );
+    }
     assert_eq!(
         page_ids(&audience_page(&service, &admin, &client, id, None, None).await?)?,
         [reader.id]
@@ -727,12 +729,6 @@ async fn set_with_parity(
     assert!(input.is_valid(&arguments));
     let everyone = setting_arguments(id, &json!({"kind": "everyone"}));
     assert!(input.is_valid(&everyone));
-    assert!(!input.is_valid(&json!({"channel_id": id, "kind": "list"})));
-    let everyone_with_ids = setting_arguments(
-        id,
-        &json!({"kind": "everyone", "bot_ids": setting["bot_ids"]}),
-    );
-    assert!(!input.is_valid(&everyone_with_ids));
     let changed = tool_post(client, "set_channel_audience", arguments, "Channel").await?;
     assert!(output.is_valid(&changed));
     let rest = put(service, admin, id, setting, StatusCode::OK, "Channel").await?;

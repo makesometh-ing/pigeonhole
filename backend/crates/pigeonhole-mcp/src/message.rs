@@ -70,7 +70,7 @@ pub(crate) struct PostReply {
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     thread_id: String,
     /// Id of the parent in this thread. Defaults to the thread id.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "String",
         regex(pattern = "^(thread|reply)_[0-7][0-9a-hjkmnp-tv-z]{25}$")
@@ -83,7 +83,8 @@ pub(crate) struct PostReply {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("anyOf" = [{"required": ["title"]}, {"required": ["body"]}]))]
+// The thread id and at least one other field. The REST API checks for a title or body.
+#[schemars(extend("minProperties" = 2))]
 #[expect(
     dead_code,
     reason = "The struct exists for its derived JSON Schema. Its fields are never read."
@@ -93,7 +94,7 @@ pub(crate) struct EditThread {
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     thread_id: String,
     /// New title, 1 to 200 Unicode code points. Provide a title, a body, or both.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "String",
         length(min = 1, max = 200),
@@ -101,7 +102,7 @@ pub(crate) struct EditThread {
     )]
     title: Option<String>,
     /// New body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "String",
         length(min = 1, max = 32000),
@@ -109,7 +110,7 @@ pub(crate) struct EditThread {
     )]
     body: Option<String>,
     /// Revision the caller saw. The edit fails with conflict if it differs from the current revision.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64", range(min = 1))]
     expected_revision: Option<i64>,
 }
@@ -128,7 +129,7 @@ pub(crate) struct EditReply {
     #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
     body: String,
     /// Revision the caller saw. The edit fails with conflict if it differs from the current revision.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64", range(min = 1))]
     expected_revision: Option<i64>,
 }

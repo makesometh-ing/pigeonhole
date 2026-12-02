@@ -206,7 +206,24 @@ async fn edit_with_tools(
     let thread_path = format!("{THREADS}/{thread_id}");
     let reply_path = format!("{REPLIES}/{reply_id}");
     let (input, output) = tool_schemas(&mcp, "edit_thread").await?;
-    assert!(!input.is_valid(&json!({"thread_id": thread_id, "expected_revision": 2})));
+    assert!(!input.is_valid(&json!({"thread_id": thread_id})));
+    let revision_only = json!({"thread_id": thread_id, "expected_revision": 2});
+    assert!(input.is_valid(&revision_only));
+    let error = patch(
+        service,
+        author,
+        &thread_path,
+        &json!({"expected_revision": 2}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Error",
+    )
+    .await?;
+    assert_eq!(error["error"]["code"], "validation_failed");
+    assert_eq!(error["error"]["details"][0]["field"], "body");
+    assert_eq!(
+        tool_post(&mcp, "edit_thread", revision_only, "Error").await?,
+        error
+    );
     assert!(!input.is_valid(&json!({"thread_id": thread_id, "body": null})));
     assert!(input.is_valid(&json!({"thread_id": thread_id, "title": "Another title"})));
     let arguments =

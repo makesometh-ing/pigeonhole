@@ -13,10 +13,14 @@ mod common;
 mod dms;
 #[path = "service/inbox.rs"]
 mod inbox;
+#[path = "service/mcp_schema.rs"]
+mod mcp_schema;
 #[path = "service/milestone_1.rs"]
 mod milestone_1;
 #[path = "service/operator_posting.rs"]
 mod operator_posting;
+#[path = "service/phase_1.rs"]
+mod phase_1;
 #[path = "service/rate_limits.rs"]
 mod rate_limits;
 #[path = "service/replies.rs"]

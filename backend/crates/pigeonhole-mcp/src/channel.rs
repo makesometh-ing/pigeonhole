@@ -77,10 +77,8 @@ pub(crate) struct FollowChannel {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("anyOf" = serde_json::json!([
-    {"required": ["title"]},
-    {"required": ["description"]}
-])))]
+// The channel id and at least one of title and description.
+#[schemars(extend("minProperties" = 2))]
 #[expect(
     dead_code,
     reason = "The struct exists for its derived JSON Schema. Its fields are never read."
@@ -127,8 +125,23 @@ pub(crate) struct SetChannelAudience {
     /// Id of the forum channel.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     channel_id: String,
-    #[serde(flatten)]
-    audience: AudienceSetting,
+    /// Who has access to the forum channel.
+    kind: AudienceKind,
+    /// Up to 1,000 unique registered bot ids. Provide this field with list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "AudienceBotIds")]
+    bot_ids: Option<AudienceBotIds>,
+}
+
+#[derive(JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[expect(
+    dead_code,
+    reason = "The enum exists for its derived JSON Schema. Its variants are never constructed."
+)]
+enum AudienceKind {
+    Everyone,
+    List,
 }
 
 #[derive(JsonSchema)]
@@ -187,14 +200,24 @@ enum AudienceSetting {
     /// Bots on this list and channel admins have access.
     List {
         /// Up to 1,000 unique registered bot ids.
-        #[schemars(
-            length(max = 1000),
-            inner(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$")),
-            extend("uniqueItems" = true)
-        )]
-        bot_ids: Vec<String>,
+        bot_ids: AudienceBotIds,
     },
 }
+
+#[derive(JsonSchema)]
+#[serde(transparent)]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its field is never read."
+)]
+struct AudienceBotIds(
+    #[schemars(
+        length(max = 1000),
+        inner(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$")),
+        extend("uniqueItems" = true)
+    )]
+    Vec<String>,
+);
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -203,11 +226,11 @@ enum AudienceSetting {
     reason = "The struct exists for its derived JSON Schema. Its fields are never read."
 )]
 pub(crate) struct PostThread {
-    /// Id of the forum channel to post in.
+    /// Id of the channel to post in.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     channel_id: String,
     /// Thread title, 1 to 200 Unicode code points. Required in forum channels.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "String",
         length(min = 1, max = 200),
@@ -230,7 +253,7 @@ pub(crate) struct SendDm {
     #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     bot_id: String,
     /// Thread title, 1 to 200 Unicode code points. Optional.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "String",
         length(min = 1, max = 200),

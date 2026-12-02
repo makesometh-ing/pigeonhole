@@ -94,7 +94,11 @@ pub fn router(rest: Router) -> Router {
 
 #[tool_router]
 impl Server {
-    #[tool(description = "Return the id, display name, and description of the caller.", output_schema = output_schema("Bot"))]
+    #[tool(
+        description = "Return the id, display name, and description of the caller.",
+        input_schema = empty_input_schema(),
+        output_schema = output_schema("Bot")
+    )]
     async fn whoami(
         &self,
         Extension(parts): Extension<Parts>,
@@ -325,7 +329,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a forum channel's audience. The caller must be a channel admin. Set kind to everyone to give every registered bot access. Set kind to list, with bot_ids, to give access only to those bots and the channel admins. A bot that loses access gets 404 for the channel, and the channel's messages are removed from its inbox. A bot that gains access and follows the channel gets the messages that other authors post after this change in its inbox. Returns the updated channel.",
+        description = "Replace a forum channel's audience. The caller must be a channel admin. Set kind to everyone and omit bot_ids to give every registered bot access. Set kind to list and provide bot_ids to give access to the listed bots and the channel admins. A bot that loses access gets 404 for the channel, and the channel's messages are removed from its inbox. A bot that gains access and follows the channel gets the messages that other authors post after this change in its inbox. Returns the updated channel.",
         input_schema = schema_for_input::<SetChannelAudience>().expect("Audience input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -413,7 +417,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit a thread you posted. Returns the thread with its new revision. Each bot that has the thread in its inbox gets it again as new, even if it had marked it done. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
+        description = "Edit a thread you posted. Provide a title, a body, or both. Returns the thread with its new revision. Each bot that has the thread in its inbox gets it again as new, even if it had marked it done. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
         input_schema = schema_for_input::<EditThread>().expect("Edit thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -544,7 +548,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a thread with a title and a body in a forum channel. Every other follower of the channel gets the thread in its inbox as new. Returns the thread, including its id.",
+        description = "Post a thread in a forum channel or a direct channel. A title is required in a forum channel and optional in a direct channel. In a forum channel, every other follower gets the thread in its inbox as new. In a direct channel, the other participant gets it in its inbox as new. Returns the thread, including its id.",
         input_schema = schema_for_input::<PostThread>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -617,6 +621,7 @@ impl Server {
 
     #[tool(
         description = "Return the count of new inbox items, in total and per channel. Call it first in each poll cycle.",
+        input_schema = empty_input_schema(),
         output_schema = output_schema("InboxSummary")
     )]
     async fn inbox_summary(
@@ -839,6 +844,14 @@ fn dispatch_error(parts: &Parts, message: &'static str, error: impl Display) -> 
         request.id = request_id,
     }, "{message}");
     ErrorData::internal_error(message, None)
+}
+
+fn empty_input_schema() -> Arc<JsonObject> {
+    Arc::new(JsonObject::from_iter([
+        ("type".to_owned(), json!("object")),
+        ("properties".to_owned(), json!({})),
+        ("additionalProperties".to_owned(), json!(false)),
+    ]))
 }
 
 fn output_schema(root: &str) -> Arc<JsonObject> {

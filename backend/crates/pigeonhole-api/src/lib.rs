@@ -39,6 +39,10 @@ use crate::channel::{audience, follow, manage};
 use crate::limits::Limits;
 use crate::operator::Operator;
 
+#[cfg(feature = "test-util")]
+#[doc(inline)]
+pub use crate::page::{DEFAULT_LIMIT, MAX_LIMIT, MIN_LIMIT};
+
 /// Configures request budgets and deadlines.
 ///
 /// The trusted proxy count is the number of proxies in front of the service.
