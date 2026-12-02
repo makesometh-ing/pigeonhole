@@ -77,7 +77,7 @@ Comments are for a person reading the code. They are read inline, next to the co
    - Write: `// Passwords shorter than this are rejected at start-up, so a weak password can't be deployed.`
    - Not: `// See spec section 12.1.`
 - A constant's comment gives its meaning and the reason for its value, when the name doesn't.
-- Comments describe this service. They don't name the products it is deployed with (such as the database provider or the hosting platform), and the code doesn't depend on them.
+- Comments describe this service. They don't mention the products it is deployed with, such as the database provider or the hosting platform. The code doesn't depend on them.
 - Doc comments (`///`, `//!`) follow the same rules. Their first sentence says what the item does, on one line.
 - These rules also cover `#[expect(..., reason = "...")]` text and test comments.
 
