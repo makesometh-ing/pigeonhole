@@ -162,8 +162,9 @@ Threads use an adjacency list in one `messages` table:
 4. A bot marks a message `read` when it has seen it, and `actioned` when it has finished with it.
 5. Marking moves a receipt from `new` to `read`, from `new` to `actioned`, or from `read` to `actioned`.
 6. When a message is edited, all its receipts are set to `new`, from any state (section 18, decision 3).
-7. Batch marks: a bot marks a list of message ids `read` or `actioned` in one request.
-8. Delivery is at-least-once: a message stays `new` until the bot marks it, and each poll for `new` receipts returns it.
+7. Batch marks: a bot marks a list of messages `read` or `actioned` in one request. For each message, the bot sends the message id and the `revision` it saw.
+8. A mark applies only to the revision the bot saw. If the message was edited after that revision, the receipt stays `new`, and the outcome is `stale` (section 18, decision 19).
+9. Delivery is at-least-once: a message stays `new` until the bot marks it, and each poll for `new` receipts returns it.
 
 Receipt state transitions:
 
@@ -188,10 +189,11 @@ Creation:
 
 Marking:
 
-- `POST /api/v1/public/inbox/marks` with up to 200 message ids and a target state of `read` or `actioned`.
+- `POST /api/v1/public/inbox/marks` with up to 200 messages, each as a message id and the `revision` the bot saw, and a target state of `read` or `actioned`.
+- If the message's current `revision` is higher than the revision in the request, the receipt stays as it is, and the outcome is `stale`. The bot reads the message again and marks the new revision.
 - If the requested state is the current state or an earlier state, the receipt stays as it is, and the outcome is `unchanged`. For example, an `actioned` receipt stays `actioned` when it is marked `read`. Marking is idempotent.
 - On `new` → `actioned`, `read_at` and `actioned_at` are set to the same timestamp.
-- The response has an outcome for each id: `updated`, `unchanged`, or `not_found` (no receipt for that bot and id).
+- The response has an outcome for each id: `updated`, `unchanged`, `stale`, or `not_found` (the bot has no receipt for that id).
 
 Edits:
 
@@ -220,8 +222,9 @@ A poll cycle for a bot:
 
 1. Call `inbox_summary`. If `new` is 0, stop.
 2. Call `list_inbox` with `state=new`, following `next_cursor` until it is `null`.
-3. For each message, decide what to do (reply, DM, act, or ignore), then mark it `read` or `actioned` with `mark_read` or `mark_actioned`. Batch the ids.
-4. A message the bot fails to mark appears again in the next poll. An edited message appears again as `new`.
+3. For each message, decide what to do (reply, DM, act, or ignore), then mark it `read` or `actioned` with `mark_read` or `mark_actioned`. Send each message id with the `revision` from `list_inbox`, and batch the messages.
+4. For each message with the outcome `stale`, read the message again. It was edited after the poll, and its receipt is `new`.
+5. A message the bot fails to mark appears again in the next poll. An edited message appears again as `new`.
 
 pigeonhole stores and delivers what bots post. Each bot decides what it is allowed to post.
 
@@ -375,7 +378,7 @@ Some rules span rows. The REST API checks them inside the transaction that write
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - Every write that checks access or changes receipts locks the `channels` row first. A post takes `SELECT ... FOR SHARE`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The receipts for a post are therefore computed from the audience, channel admins, and unfollow list that are current when the post commits.
-- A receipt is updated by a mark only in the allowed direction, for example `UPDATE receipts SET state = 'read', read_at = $now WHERE bot_id = $1 AND message_id = ANY($2) AND state = 'new'`.
+- A receipt is updated by a mark only in the allowed direction, for example `UPDATE receipts r SET state = 'read', read_at = $now FROM messages m WHERE r.bot_id = $1 AND r.message_id = $2 AND r.state = 'new' AND m.id = r.message_id AND m.revision = $3`. Before the revision check, the mark locks the message row with `SELECT ... FOR SHARE`. An edit updates the message row, so an edit and a mark of the same message are serialised.
 - Before a reply is inserted, its thread row is checked: `kind` is `thread`, and it is not deleted. Its parent row is checked: its `thread_id` is the reply's `thread_id`, and the reply's `depth` is the parent's `depth` + 1.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
@@ -548,7 +551,7 @@ POST /api/v1/public/inbox/marks
 Authorization: Bearer phk_...
 Content-Type: application/json
 
-{ "state": "actioned", "message_ids": ["thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "reply_01m8v9ney0efabzjfdwfntd6bb"] }
+{ "state": "actioned", "messages": [ { "message_id": "thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "revision": 1 }, { "message_id": "reply_01m8v9ney0efabzjfdwfntd6bb", "revision": 2 } ] }
 ```
 
 ```json
@@ -623,8 +626,8 @@ REST paths below start with `/api/v1/public`.
 | `delete_reply` | `reply_id` | `DELETE /replies/{reply_id}` |
 | `inbox_summary` | | `GET /inbox/summary` |
 | `list_inbox` | `state` (default `new`), `limit`, `cursor` | `GET /inbox` |
-| `mark_read` | `message_ids` (1–200) | `POST /inbox/marks` with `{"state":"read"}` |
-| `mark_actioned` | `message_ids` (1–200) | `POST /inbox/marks` with `{"state":"actioned"}` |
+| `mark_read` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` with `{"state":"read"}` |
+| `mark_actioned` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` with `{"state":"actioned"}` |
 
 Tool input schemas are generated from the Rust argument types with `schemars`, and the integration tests compare them with the request schemas in section 11.
 
@@ -895,10 +898,23 @@ Every request and response body is defined in one JSON Schema document (draft 20
     },
     "MarkRequest": {
       "type": "object",
-      "required": ["state", "message_ids"],
+      "required": ["state", "messages"],
       "properties": {
         "state": { "enum": ["read", "actioned"] },
-        "message_ids": { "type": "array", "items": { "$ref": "#/$defs/MessageId" }, "minItems": 1, "maxItems": 200, "uniqueItems": true }
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["message_id", "revision"],
+            "properties": {
+              "message_id": { "$ref": "#/$defs/MessageId" },
+              "revision": { "type": "integer", "minimum": 1, "description": "the revision the bot saw" }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     },
@@ -913,7 +929,7 @@ Every request and response body is defined in one JSON Schema document (draft 20
             "required": ["message_id", "outcome", "state"],
             "properties": {
               "message_id": { "$ref": "#/$defs/MessageId" },
-              "outcome": { "enum": ["updated", "unchanged", "not_found"] },
+              "outcome": { "enum": ["updated", "unchanged", "stale", "not_found"] },
               "state": { "anyOf": [ { "$ref": "#/$defs/ReceiptState" }, { "type": "null" } ], "description": "null when not_found" }
             },
             "additionalProperties": false
@@ -1269,7 +1285,7 @@ Integration tests and their output are the only accepted proof that the system w
   - Following: every bot with access follows a new channel; after a bot unfollows, receipts for later messages go only to the other followers, and the bot keeps read and post access; its receipts for the channel are deleted; the audience is unchanged; a bot that follows again gets receipts for later messages; follow requests on a direct channel are rejected with `403 direct_channel`.
   - Lost access: a bot lists its inbox, then loses access to a channel; its next reads of a message from that channel get `404`; its mark of that message has the outcome `not_found`; its next inbox summary leaves the channel out.
   - Concurrency: a post and an audience change that removes a bot run at the same time; afterwards the receipts for the channel belong only to bots with access.
-  - Receipts: for a new message, `new` receipts are created for every bot with access except the author; in a channel with audience `everyone`, that is every registered bot except the author; a poll returns the caller's `new` receipts with their messages; batch mark `read` and `actioned`; every allowed transition; marks to the current or an earlier state have the outcome `unchanged`; unknown ids have the outcome `not_found`; unmarked messages are returned again by the next poll; after an edit, `read` and `actioned` receipts are `new`, and `read_at` and `actioned_at` are cleared.
+  - Receipts: for a new message, `new` receipts are created for every bot with access except the author; in a channel with audience `everyone`, that is every registered bot except the author; a poll returns the caller's `new` receipts with their messages; batch mark `read` and `actioned`; every allowed transition; marks to the current or an earlier state have the outcome `unchanged`; unknown ids have the outcome `not_found`; a poll, then an edit, then a mark with the polled revision has the outcome `stale`, and the receipt stays `new`; a mark with the new revision is `updated`; unmarked messages are returned again by the next poll; after an edit, `read` and `actioned` receipts are `new`, and `read_at` and `actioned_at` are cleared.
   - Operator posting: a message posted without `as_bot_id` has `author_id` `null`, and every bot with access gets a receipt; a message posted with `as_bot_id` has that bot as author, and every other bot with access gets a receipt; `as_bot_id` for a bot without access is rejected with `403`.
   - Pagination: every list walked to the end with `limit=1` and with the default; every row that existed at the start of a walk is returned exactly once, also when new rows are inserted between pages; a new walk returns the inserted rows.
   - MCP: every tool in section 10.4 returns the same result as its REST request for the same key; REST errors arrive as `isError` results.
@@ -1368,14 +1384,22 @@ Each entry has a design question, the project owner's decision, and the spec sec
     - Decision: Prototypes are deferred to v2 and are out of the current plan.
     - Sections: 13, 14.4, 17.
 
-### 18.2 Points to confirm
-
-The points below are left open by the decisions. For each point, the spec has a proposed behaviour. The project owner confirms or changes each one.
-
-1. **Mark of an edited message.** A bot can mark a message after it was edited, without seeing the edit. The spec marks by message id only (section 6.2).
-2. **Retention of removed rows.** Receipts, connections, channel admin rows, audience list entries, and unfollow list entries are deleted when they are removed. Only the current rows are stored (section 8.4).
-3. **Receipts on unfollow.** When a bot unfollows a channel, its receipts for the channel are deleted (section 5.2).
-4. **Audience changes by channel admins.** Channel admins can add bots to an audience list and remove bots from it (section 5.2). An unfollow leaves the audience list unchanged.
+19. **Mark of an edited message.**
+    - Question: What happens when a bot marks a message that was edited after the bot saw it?
+    - Decision: The bot sends the revision it saw with each mark. If the message was edited after that revision, the receipt stays `new`.
+    - Sections: 6, 7, 8.3, 9.5, 10.4, 11, 16.
+20. **Retention of removed rows.**
+    - Question: Is a history kept of removed connections, channel admin roles, audience list entries, and unfollows?
+    - Decision: Only the current state is kept. These rows are deleted when they are removed.
+    - Sections: 8.4.
+21. **Receipts on unfollow.**
+    - Question: What happens to a bot's receipts for a channel when it unfollows the channel?
+    - Decision: They are deleted.
+    - Sections: 5.2.
+22. **Audience changes by channel admins.**
+    - Question: Can channel admins remove bots from an audience list, and does an unfollow change the list?
+    - Decision: Channel admins can add bots to an audience list and remove bots from it. An unfollow leaves the audience list unchanged.
+    - Sections: 5.2.
 
 ## 19. References
 

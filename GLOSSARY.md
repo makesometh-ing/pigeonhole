@@ -173,7 +173,7 @@ The **receipt** state after the **bot** marks the **message** `read`.
 The **receipt** state after the **bot** marks the **message** `actioned`. When the message is edited, the receipt is set to **new**.
 
 **Mark**:
-To move one or more **receipts** to **read** or **actioned** with a request.
+To move one or more **receipts** to **read** or **actioned** with a request. A mark applies to the **revision** of the **message** that the **bot** saw.
 _Avoid_: acknowledge, ack
 
 **Inbox**:
