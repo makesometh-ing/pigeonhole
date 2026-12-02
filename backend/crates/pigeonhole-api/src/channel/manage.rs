@@ -1,5 +1,3 @@
-//! Forum channel edits, deletion, and channel admin changes.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -33,7 +31,7 @@ pub(crate) struct UpdateChannel {
     #[serde(default, deserialize_with = "present")]
     #[expect(
         clippy::option_option,
-        reason = "An omitted description is kept and null clears it"
+        reason = "Omitting the description keeps its value. JSON null clears it."
     )]
     description: Option<Option<String>>,
 }

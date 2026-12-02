@@ -1,12 +1,13 @@
-//! MCP arguments for threads and replies.
-
 use schemars::JsonSchema;
 
 use crate::page::Page;
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the channel id and query.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ListThreads {
     /// Id of the channel whose threads to list.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -17,7 +18,10 @@ pub(crate) struct ListThreads {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the thread id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ThreadPath {
     /// Id of the thread.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -26,7 +30,10 @@ pub(crate) struct ThreadPath {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the thread id and query.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ListReplies {
     /// Id of the thread whose replies to list.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -42,7 +49,10 @@ pub(crate) struct ListReplies {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the reply id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ReplyPath {
     /// Id of the reply.
     #[schemars(regex(pattern = "^reply_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -51,7 +61,10 @@ pub(crate) struct ReplyPath {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the thread id and body.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct PostReply {
     /// Id of the thread in which to reply.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -71,7 +84,10 @@ pub(crate) struct PostReply {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("anyOf" = [{"required": ["title"]}, {"required": ["body"]}]))]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct EditThread {
     /// Id of the caller's thread to edit.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -100,7 +116,10 @@ pub(crate) struct EditThread {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct EditReply {
     /// Id of the caller's reply to edit.
     #[schemars(regex(pattern = "^reply_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]

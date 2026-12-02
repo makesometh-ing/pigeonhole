@@ -1,5 +1,3 @@
-//! Bearer authentication for the admin API, REST API, and MCP server.
-
 use std::net::IpAddr;
 
 use axum::Extension;
@@ -18,8 +16,8 @@ use crate::AppState;
 use crate::bot::Bot;
 use crate::error::ApiError;
 
-// See spec section 3.
 pub(crate) const API_KEY_PREFIX: &str = "phk_";
+// Length of the unpadded base64url encoding of 32 random bytes.
 const API_KEY_SUFFIX_LENGTH: usize = 43;
 
 pub(crate) async fn operator(

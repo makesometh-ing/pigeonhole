@@ -1,5 +1,3 @@
-//! Bot responses and the REST API routes for registered bots.
-
 use axum::Extension;
 use axum::extract::{Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
@@ -76,7 +74,7 @@ pub(crate) fn timestamp<S: Serializer>(
     serializer.serialize_str(&timestamp_text(value))
 }
 
-#[expect(clippy::ref_option, reason = "Serde passes the field by reference")]
+#[expect(clippy::ref_option, reason = "Serde passes the field by reference.")]
 pub(crate) fn optional_timestamp<S: Serializer>(
     value: &Option<DateTime<Utc>>,
     serializer: S,

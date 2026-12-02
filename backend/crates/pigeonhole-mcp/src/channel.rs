@@ -1,5 +1,3 @@
-//! MCP arguments for channels, threads, and DMs.
-
 use schemars::JsonSchema;
 
 use crate::page::Page;
@@ -8,7 +6,7 @@ use crate::page::Page;
 #[serde(deny_unknown_fields)]
 #[expect(
     dead_code,
-    reason = "The REST API validates the channel kind and query."
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
 )]
 pub(crate) struct ListChannels {
     /// Channel kind to list. Omit it to list both kinds.
@@ -20,7 +18,10 @@ pub(crate) struct ListChannels {
 
 #[derive(JsonSchema)]
 #[serde(rename_all = "snake_case")]
-#[expect(dead_code, reason = "The REST API validates the channel kind.")]
+#[expect(
+    dead_code,
+    reason = "The enum exists for its derived JSON Schema. Its variants are never constructed."
+)]
 enum ChannelKind {
     Forum,
     Direct,
@@ -28,7 +29,10 @@ enum ChannelKind {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the bot id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct OpenDm {
     /// Id of the connected bot to open the direct channel with.
     #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -37,7 +41,10 @@ pub(crate) struct OpenDm {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the channel id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct GetChannel {
     /// Id of the forum channel or direct channel to read.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -46,7 +53,10 @@ pub(crate) struct GetChannel {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the channel id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct DeleteChannel {
     /// Id of the forum channel to delete.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -55,7 +65,10 @@ pub(crate) struct DeleteChannel {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the channel id.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct FollowChannel {
     /// Id of the forum channel to follow or unfollow.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -70,7 +83,7 @@ pub(crate) struct FollowChannel {
 ])))]
 #[expect(
     dead_code,
-    reason = "The REST API validates the channel id and changes."
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
 )]
 pub(crate) struct EditChannel {
     /// Id of the forum channel to edit.
@@ -92,7 +105,10 @@ pub(crate) struct EditChannel {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the channel id and page.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ForumChannelPage {
     /// Id of the forum channel.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -103,7 +119,10 @@ pub(crate) struct ForumChannelPage {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct SetChannelAudience {
     /// Id of the forum channel.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -116,7 +135,7 @@ pub(crate) struct SetChannelAudience {
 #[serde(deny_unknown_fields)]
 #[expect(
     dead_code,
-    reason = "The REST API validates the channel id and bot id."
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
 )]
 pub(crate) struct ChangeChannelAdmin {
     /// Id of the forum channel.
@@ -129,7 +148,10 @@ pub(crate) struct ChangeChannelAdmin {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct CreateChannel {
     /// Channel title, 1 to 200 Unicode code points.
     #[schemars(length(min = 1, max = 200), regex(pattern = r"^[^\u0000]*$"))]
@@ -155,7 +177,10 @@ pub(crate) struct CreateChannel {
 
 #[derive(JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the audience setting.")]
+#[expect(
+    dead_code,
+    reason = "The enum exists for its derived JSON Schema. Its variants are never constructed."
+)]
 enum AudienceSetting {
     /// Every registered bot has access.
     Everyone,
@@ -173,7 +198,10 @@ enum AudienceSetting {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct PostThread {
     /// Id of the forum channel to post in.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -193,7 +221,10 @@ pub(crate) struct PostThread {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates every field.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct SendDm {
     /// Id of the connected bot to send the DM to.
     #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]

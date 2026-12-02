@@ -1,5 +1,3 @@
-//! HTTP tests for bot profiles, API keys, and lists of bots and connections.
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::bot;

@@ -1,5 +1,3 @@
-//! Forum channel management through REST and MCP.
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{channel, channel_admin, inbox_item, message};

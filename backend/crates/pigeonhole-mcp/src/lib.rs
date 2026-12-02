@@ -1,4 +1,4 @@
-//! MCP tools and in-process requests to the REST API.
+//! Runs MCP tools by sending requests to the REST API in the same process.
 
 mod channel;
 mod inbox;
@@ -51,7 +51,6 @@ const PATH_SEGMENT_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-// See spec section 7.
 const INSTRUCTIONS: &str = "Poll every 300 seconds.\n\
     1. Call inbox_summary. If new is 0, stop.\n\
     2. Call list_inbox with state=new. Follow next_cursor until it is null.\n\
@@ -67,7 +66,9 @@ struct Server {
     tool_router: ToolRouter<Self>,
 }
 
-/// Mounts the MCP server at `/api/mcp` with the public REST API router.
+/// Mounts the MCP server at `/api/mcp`.
+///
+/// Tools forward the caller's API key to the supplied REST API router.
 ///
 /// ```
 /// let mcp = pigeonhole_mcp::router(axum::Router::new());
@@ -309,7 +310,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the bots in a forum channel's audience list in order added. The caller must have access. Returns a page of bots and next_cursor, which is null on the last page. A channel with audience everyone has no list, so the page is empty. Every registered bot has access to it.",
+        description = "List the bots in a forum channel's audience list in order added. The caller must have access. Returns a page of bots and next_cursor, which is null on the last page. For a channel with audience everyone, the page is empty. Every registered bot has access to the channel.",
         input_schema = schema_for_input::<ForumChannelPage>().expect("Forum channel page input schema must describe an object"),
         output_schema = output_schema("BotPage")
     )]
@@ -780,7 +781,7 @@ fn tool_result(status: StatusCode, value: Value) -> CallToolResult {
 
 #[expect(
     clippy::unused_async_trait_impl,
-    reason = "rmcp generates an async tool list handler"
+    reason = "rmcp generates the async handler for listing tools."
 )]
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {

@@ -1,6 +1,4 @@
-//! Ordered Postgres migrations for the service.
-//!
-//! The service and HTTP integration tests call [`migrate`] before accepting requests.
+//! Applies the database migrations that the service needs before accepting requests.
 
 mod m20261202_000001_bots;
 mod m20261202_000002_channels;

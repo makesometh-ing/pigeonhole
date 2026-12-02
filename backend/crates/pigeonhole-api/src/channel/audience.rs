@@ -1,5 +1,3 @@
-//! Audience list reads and changes for forum channels.
-
 use std::collections::HashSet;
 
 use axum::Extension;
@@ -30,7 +28,7 @@ use crate::page::PageQuery;
 pub(crate) enum AudienceSetting {
     #[expect(
         clippy::empty_enum_variants_with_brackets,
-        reason = "Empty braces make serde reject unknown fields in the everyone variant. A unit variant would ignore them."
+        reason = "With braces, deny_unknown_fields rejects extra fields such as bot_ids on an everyone audience. A unit variant ignores extra fields."
     )]
     Everyone {},
     List {
@@ -91,7 +89,8 @@ pub(crate) async fn get(
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
     let page = query.parse()?;
-    // Use one snapshot so a bot cannot see a list change that removes its access.
+    // Check access and read the list from the same snapshot.
+    // A concurrent list change can remove the caller from the audience.
     let transaction = state
         .db
         .begin_with_config(
@@ -194,7 +193,7 @@ pub(super) async fn insert_entries(
             added_at: Set(added_at),
         }
     }))
-    // Keep the timestamps of existing entries so their list order stays the same.
+    // Keep the original timestamps to preserve the list order of existing entries.
     .on_conflict(
         OnConflict::columns([
             channel_audience::Column::ChannelId,

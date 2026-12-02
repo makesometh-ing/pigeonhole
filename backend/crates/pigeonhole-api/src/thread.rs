@@ -1,5 +1,3 @@
-//! Thread reads and posting.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -150,9 +148,9 @@ pub(crate) async fn post(
     Ok(super::json(StatusCode::CREATED, Thread::from(row)))
 }
 
-/// Inserts a thread and one inbox item, in state `new`, for each other bot with access.
+/// Inserts a thread and its inbox items.
 ///
-/// The caller locks the channel row and checks access before calling this function.
+/// The caller must lock the channel and check access before inserting the thread.
 async fn insert_thread(
     transaction: &DatabaseTransaction,
     channel_id: ChannelId,
@@ -180,7 +178,6 @@ async fn insert_thread(
 
 impl CreateThread {
     fn validate(&self) -> Result<(), ApiError> {
-        // See spec section 5.6 for the text limits.
         let title_error = self
             .title
             .as_deref()

@@ -1,5 +1,3 @@
-//! Rate limits and request timeouts over HTTP and MCP.
-
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

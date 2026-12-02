@@ -1,4 +1,4 @@
-//! The M-01 scenario: two connected bots post threads and DMs over MCP, poll their inboxes, and mark every message `done`.
+//! Tests a full poll cycle for two connected bots over MCP.
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId};

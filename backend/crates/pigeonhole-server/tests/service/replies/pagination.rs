@@ -1,5 +1,3 @@
-//! Cursor walks with inserts between pages.
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{ChannelId, ThreadId};
 use reqwest::{Method, StatusCode};

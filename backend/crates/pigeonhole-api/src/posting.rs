@@ -1,5 +1,3 @@
-//! Channel locks and writes shared by thread and reply posting.
-
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{bot, channel, inbox_item, message};
 use sea_orm::sea_query::{Expr, Query};
@@ -12,7 +10,9 @@ use crate::channel::{bots_with_access, follow::following, lock_for_message_write
 use crate::connection;
 use crate::error::ApiError;
 
-/// Locks the channel and checks access. For a direct channel, also locks the connection.
+/// Locks the channel before checking access and locking any connection.
+///
+/// A direct channel post holds the connection lock through commit.
 pub(crate) async fn lock_channel(
     transaction: &DatabaseTransaction,
     channel_id: ChannelId,
@@ -27,7 +27,6 @@ pub(crate) async fn lock_channel(
     Ok(channel)
 }
 
-/// Writes the inbox items and sets the channel's last message time.
 pub(crate) async fn record(
     transaction: &DatabaseTransaction,
     message: &message::Model,

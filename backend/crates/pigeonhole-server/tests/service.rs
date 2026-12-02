@@ -1,4 +1,4 @@
-//! HTTP and subcommand tests for the pigeonhole service.
+//! Tests the service over HTTP and runs its subcommands as separate processes.
 
 #[path = "service/auth.rs"]
 mod auth;

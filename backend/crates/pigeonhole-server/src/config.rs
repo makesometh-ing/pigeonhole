@@ -1,5 +1,3 @@
-//! Environment variables for the service and its subcommands.
-
 use std::env::{self, VarError};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -10,15 +8,13 @@ use sea_orm::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
 
-// See spec section 14.3.
+// Longest the pool waits for a connection, including the time to open a new one.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-// See spec section 12.1.
 const MIN_PASSWORD_CODE_POINTS: usize = 16;
 const MIN_TOKEN_SECRET_BYTES: usize = 32;
 
-// See spec section 15.3.
 const DEFAULT_MAX_CONNECTIONS: NonZeroU32 = NonZeroU32::new(10).unwrap();
 const DEFAULT_PORT: &str = "8080";
 

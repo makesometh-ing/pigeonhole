@@ -1,5 +1,3 @@
-//! Polls and marks over REST and MCP against Postgres.
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{ChannelId, ReplyId, ThreadId};
 use pigeonhole_entity::{channel, inbox_item, message};

@@ -1,6 +1,4 @@
-//! HTTP routes and middleware for pigeonhole.
-//!
-//! The REST API, admin API, and health endpoints are built as separate routers.
+//! Builds the REST API, admin API, health routes, and shared HTTP middleware.
 
 mod admin;
 mod auth;
@@ -40,7 +38,10 @@ use crate::channel::{audience, follow, manage};
 use crate::limits::Limits;
 use crate::operator::Operator;
 
-/// Sets the API key limit, trusted proxy count, and request timeout.
+/// Configures request budgets and deadlines.
+///
+/// The trusted proxy count is the number of proxies in front of the service.
+/// It selects the `X-Forwarded-For` entry for the client IP.
 #[derive(Clone, Debug)]
 pub struct HttpConfig {
     per_minute: NonZeroU32,
@@ -52,8 +53,10 @@ pub struct HttpConfig {
 }
 
 impl Default for HttpConfig {
-    /// Uses the default environment values and the timeout from spec section 7.
     fn default() -> Self {
+        // Each API key has a burst of 20 requests.
+        // Its request budget gains 60 requests per minute.
+        // The HTTP request timeout is 15 seconds.
         Self {
             per_minute: NonZeroU32::new(60).unwrap(),
             burst: NonZeroU32::new(20).unwrap(),
@@ -104,7 +107,7 @@ impl HttpConfig {
     }
 }
 
-/// Holds the Postgres pool, operator credentials, and HTTP settings and limits.
+/// Shares the database pool, operator credentials, and request budgets across routers.
 #[derive(Clone, Debug)]
 pub struct AppState {
     db: DatabaseConnection,
@@ -115,7 +118,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Creates the state for the HTTP routes.
+    /// Creates shared route state with fresh request budgets.
     #[must_use]
     pub fn new(db: DatabaseConnection, operator: Operator, http: HttpConfig) -> Self {
         Self {
@@ -128,7 +131,7 @@ impl AppState {
     }
 }
 
-/// Builds the liveness and readiness routes.
+/// Serves liveness from the process and readiness from a database probe.
 ///
 /// # Examples
 ///
@@ -147,7 +150,7 @@ pub fn health_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Builds the REST API routes with Bearer authentication.
+/// Serves the REST API under `/api/v1/public` with API key authentication.
 pub fn public_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/me", get(bot::me))
@@ -202,7 +205,9 @@ pub fn public_router(state: AppState) -> Router {
     Router::new().nest("/api/v1/public", routes)
 }
 
-/// Builds the admin API routes. Every route except `/tokens` requires an admin token.
+/// Serves the admin API under `/api/v1/admin`.
+///
+/// Login uses the admin username and password. Other routes require an admin token.
 pub fn admin_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/bots", get(admin::list_bots).post(admin::register_bot))
@@ -230,14 +235,18 @@ pub fn admin_router(state: AppState) -> Router {
     Router::new().nest("/api/v1/admin", routes)
 }
 
-/// Applies API key authentication and the request body limit to MCP routes.
+/// Authenticates MCP requests and applies the request body limit.
+///
+/// The REST API charges the caller's API key budget for each request it accepts from a tool.
 pub fn with_mcp_auth(state: AppState, routes: Router) -> Router {
     routes
         .route_layer(from_fn(middleware::limit_body))
         .route_layer(from_fn_with_state(state, auth::mcp_bot))
 }
 
-/// Applies client IP lookup, request ids, request logging, and the request timeout.
+/// Adds shared HTTP middleware to the assembled routes.
+///
+/// The request timeout also applies while the server reads the body.
 pub fn with_http_middleware(state: &AppState, routes: Router) -> Router {
     let routes = routes.fallback(
         (|| async { error::ApiError::not_found() }).layer(from_fn(middleware::limit_body)),

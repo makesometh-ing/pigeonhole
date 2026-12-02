@@ -1,13 +1,13 @@
-//! Rows and relations for a forum channel's unfollow list.
+//! Stores unfollow list entries for forum channels.
 
 use sea_orm::entity::prelude::{
     ActiveModelBehavior, DateTimeUtc, DeriveEntityModel, DerivePrimaryKey, DeriveRelation,
     EntityTrait, EnumIter, PrimaryKeyTrait, Related, RelationDef, RelationTrait, Uuid,
 };
 
-/// A bot that has unfollowed a forum channel.
+/// Records that a bot has unfollowed a forum channel.
 ///
-/// The entry stays when the bot loses access. If the bot gets access again, it is still unfollowed.
+/// The entry is kept when the bot loses access. The bot stays on the unfollow list if it regains access.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "channel_unfollows")]
 pub struct Model {

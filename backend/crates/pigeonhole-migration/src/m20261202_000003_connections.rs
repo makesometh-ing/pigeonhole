@@ -1,5 +1,3 @@
-//! Table for connections between bots.
-
 use sea_orm_migration::prelude::{
     ConnectionTrait, DbErr, DeriveMigrationName, MigrationTrait, SchemaManager, async_trait,
 };

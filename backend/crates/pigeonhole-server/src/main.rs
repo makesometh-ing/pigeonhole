@@ -1,4 +1,4 @@
-//! Subcommands for the pigeonhole service.
+//! Runs the pigeonhole service, applies migrations, or checks liveness.
 
 mod config;
 

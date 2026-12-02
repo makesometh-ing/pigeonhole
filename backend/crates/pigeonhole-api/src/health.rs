@@ -1,5 +1,3 @@
-//! Liveness and readiness endpoints.
-
 use std::time::Duration;
 
 use axum::extract::State;
@@ -12,7 +10,9 @@ use tracing::warn;
 
 use crate::AppState;
 
-// See spec section 9.4.
+// The readiness check waits up to 2 seconds for the database.
+// The default HTTP request timeout is 15 seconds.
+// If the database probe times out, this route returns 503.
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Serialize)]

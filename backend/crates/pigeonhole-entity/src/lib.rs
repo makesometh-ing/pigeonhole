@@ -1,4 +1,4 @@
-//! [SeaORM](https://www.sea-ql.org/SeaORM/) entities for pigeonhole.
+//! Maps pigeonhole database rows and their relations to Rust types.
 
 pub mod api_key;
 pub mod bot;

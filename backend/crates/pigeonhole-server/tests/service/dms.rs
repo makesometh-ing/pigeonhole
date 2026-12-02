@@ -1,5 +1,3 @@
-//! HTTP tests for connections and DMs.
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{channel, connection, inbox_item};

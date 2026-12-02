@@ -1,5 +1,3 @@
-//! Tables for channels, channel admins, messages, and inbox items.
-
 use sea_orm_migration::prelude::{
     ConnectionTrait, DbErr, DeriveMigrationName, MigrationTrait, SchemaManager, async_trait,
 };

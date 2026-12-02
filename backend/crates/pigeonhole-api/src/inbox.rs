@@ -1,5 +1,3 @@
-//! Inbox summaries and pages for the caller.
-
 pub(super) mod mark;
 
 use axum::Extension;

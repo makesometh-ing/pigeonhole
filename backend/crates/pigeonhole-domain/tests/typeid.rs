@@ -1,4 +1,4 @@
-//! `TypeID` v0.3.0 vectors and checks for pigeonhole prefixes.
+//! Checks standard `TypeID` vectors and the prefixes used by pigeonhole.
 
 use pigeonhole_domain::{BotId, ChannelId, ReplyId, ThreadId};
 use serde::Deserialize;

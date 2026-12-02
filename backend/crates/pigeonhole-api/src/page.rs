@@ -1,5 +1,3 @@
-//! Cursor requests and pages ordered by UUID or by timestamp and UUID.
-
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::IntoValueTuple;
@@ -10,7 +8,6 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
-// See spec section 9.2 for the list limits.
 const DEFAULT_LIMIT: u64 = 50;
 const MAX_LIMIT: u64 = 200;
 
@@ -70,7 +67,7 @@ impl CursorKey for (DateTime<Utc>, Uuid) {
     }
 
     fn encode(self) -> impl AsRef<[u8]> {
-        // Postgres stores microseconds. The response timestamp shows milliseconds.
+        // Keep microseconds in the cursor to resume from the exact sort position.
         let (time, id) = self;
         let mut bytes = [0; size_of::<i64>() + size_of::<Uuid>()];
         let (time_bytes, id_bytes) = bytes.split_at_mut(size_of::<i64>());
@@ -93,7 +90,6 @@ impl<K: CursorKey> PageRequest<K> {
             cursor.after(after);
         }
 
-        // Read one extra row to see whether another page follows.
         let mut data = cursor
             .first(limit + 1)
             .all(db)

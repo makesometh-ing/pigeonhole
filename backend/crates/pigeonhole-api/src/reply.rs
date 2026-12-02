@@ -1,5 +1,3 @@
-//! Reply reads and posting within a thread.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -25,7 +23,6 @@ use crate::posting;
 use crate::thread::{live_threads, readable_threads};
 use crate::write::begin_write;
 
-// See spec section 5.5 for the depth limit.
 const MAX_DEPTH: i16 = 64;
 
 #[derive(Deserialize)]
@@ -188,7 +185,6 @@ pub(crate) async fn post(
     ApiPath(thread_id): ApiPath<ThreadId>,
     ApiJson(request): ApiJson<CreateReply>,
 ) -> Result<Response, ApiError> {
-    // See spec section 5.6 for the text limits.
     if let Some(error) = text_error("body", &request.body, 1, 32_000) {
         return Err(ApiError::validation(vec![error]));
     }

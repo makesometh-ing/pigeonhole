@@ -1,5 +1,3 @@
-//! Tables for registered bots and API key hashes.
-
 use sea_orm_migration::prelude::{
     ConnectionTrait, DbErr, DeriveMigrationName, MigrationTrait, SchemaManager, async_trait,
 };

@@ -1,9 +1,10 @@
-//! MCP arguments for requesting pages.
-
 use schemars::JsonSchema;
 
 #[derive(JsonSchema)]
-#[expect(dead_code, reason = "The REST API validates the page arguments.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct Page {
     /// Maximum number of results to return, 1 to 200. Defaults to 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -17,7 +18,10 @@ pub(crate) struct Page {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the page arguments.")]
+#[expect(
+    dead_code,
+    reason = "The struct exists for its derived JSON Schema. Its fields are never read."
+)]
 pub(crate) struct ListPage {
     #[serde(flatten)]
     page: Page,

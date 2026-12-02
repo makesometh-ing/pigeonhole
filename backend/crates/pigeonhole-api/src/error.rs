@@ -1,5 +1,3 @@
-//! JSON error responses for the HTTP routes.
-
 use std::backtrace::Backtrace as ErrorTrace;
 use std::borrow::Cow;
 use std::error::Error as _;
@@ -241,7 +239,8 @@ impl From<JsonRejection> for ApiError {
 
 fn json_field(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
     let path = error.path();
-    // Serde reports a missing field on its containing object.
+    // For a missing field, the path ends at the containing object.
+    // Read the field name from the error message.
     let message = error.inner().to_string();
     let missing = message
         .strip_prefix("missing field `")

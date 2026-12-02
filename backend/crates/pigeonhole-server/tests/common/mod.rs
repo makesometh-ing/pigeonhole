@@ -1,5 +1,3 @@
-//! Postgres and HTTP helpers for integration tests.
-
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -77,7 +75,7 @@ pub(crate) struct TestService {
 
 impl TestService {
     pub(crate) async fn start() -> Result<Self> {
-        // Pagination and reply depth tests send many requests in one burst.
+        // Pagination and reply depth tests need enough budget for many requests in one burst.
         Self::start_with_http(
             HttpConfig::default()
                 .with_rate_limit_burst(NonZeroU32::new(1_000).context("Missing test burst")?),
@@ -338,7 +336,7 @@ pub(crate) async fn wait_for_blocked_requests(
     blocker: i32,
     expected: i64,
 ) -> Result<()> {
-    // A request can wait behind another request in the lock queue.
+    // Count requests waiting on the original lock holder or on another waiting request.
     let statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
         "WITH RECURSIVE blocked(pid) AS (

@@ -1,5 +1,3 @@
-//! Reply posting and message reads over REST and MCP.
-
 #[path = "replies/mutations.rs"]
 mod mutations;
 #[path = "replies/pagination.rs"]

@@ -1,5 +1,3 @@
-//! Follow and unfollow requests for forum channels.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -98,9 +96,9 @@ async fn lock_for_follow_change(
     let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(request_id, error))?;
-    // The server waits for the channel lock to post, edit, delete, or mark a message.
-    // It also waits for the lock to edit or delete the channel, change its audience,
-    // or add or remove a channel admin.
+    // Marks in progress hold FOR KEY SHARE on the channel.
+    // FOR UPDATE waits for those marks to finish.
+    // The server then removes the inbox items for the unfollow.
     let channel = lock_with_access(&transaction, id, caller, LockType::Update, request_id).await?;
     require_forum(channel.kind)?;
     Ok(transaction)

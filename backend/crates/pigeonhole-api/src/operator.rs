@@ -1,4 +1,4 @@
-//! Admin username and password checks, and admin token signing.
+//! Checks the admin username and password and issues admin tokens.
 
 use std::fmt;
 use std::sync::Arc;
@@ -10,10 +10,9 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 const TOKEN_PREFIX: &str = "pha_";
-// See spec section 12.1.
 const TOKEN_LIFETIME: TimeDelta = TimeDelta::hours(12);
 
-/// Checks the operator's credentials and signs and verifies admin tokens.
+/// Checks the operator's credentials and issues and verifies admin tokens.
 #[derive(Clone)]
 pub struct Operator(Arc<Credentials>);
 
@@ -24,9 +23,12 @@ struct Credentials {
 }
 
 impl Operator {
-    /// Creates the operator from the admin username, password, and token secret.
+    /// Prepares the credentials used to check logins and sign admin tokens.
     #[must_use]
-    #[expect(clippy::missing_panics_doc, reason = "HMAC accepts keys of any length")]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "HMAC accepts keys of any length."
+    )]
     pub fn new(username: &str, password: &str, secret: &[u8]) -> Self {
         Self(Arc::new(Credentials {
             username: Sha256::digest(username).into(),

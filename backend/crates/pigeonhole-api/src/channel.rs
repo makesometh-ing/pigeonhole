@@ -1,5 +1,3 @@
-//! Channel reads, forum channel creation, and access checks.
-
 pub(crate) mod audience;
 pub(crate) mod follow;
 pub(crate) mod manage;
@@ -294,7 +292,9 @@ pub(crate) async fn require_access(
         .ok_or_else(ApiError::channel_not_found)
 }
 
-/// Locks a live channel before checking the caller's access.
+/// Checks access after locking the channel.
+///
+/// Another request may change the audience or channel admins while the caller waits.
 pub(crate) async fn lock_with_access(
     transaction: &DatabaseTransaction,
     id: ChannelId,
@@ -313,7 +313,6 @@ pub(crate) async fn lock_with_access(
     Ok(row)
 }
 
-/// Locks the channel for a message write and checks the caller's access.
 pub(crate) async fn lock_for_message_write(
     transaction: &DatabaseTransaction,
     channel_id: ChannelId,
@@ -334,7 +333,6 @@ pub(crate) fn accessible_channels(caller: BotId) -> Select<channel::Entity> {
     channel::Entity::find().filter(access_condition(Expr::val(caller.uuid())))
 }
 
-/// Builds a query over the bots that have access to the channel.
 pub(crate) fn bots_with_access(id: ChannelId) -> SelectStatement {
     Query::select()
         .from(bot::Entity)
@@ -439,7 +437,6 @@ impl CreateChannel {
         caller: BotId,
         request_id: &RequestId,
     ) -> Result<(Vec<BotId>, Vec<BotId>), ApiError> {
-        // See spec section 5.6 for the text limits.
         let mut errors: Vec<_> = [
             text_error("title", &self.title, 1, 200),
             self.description

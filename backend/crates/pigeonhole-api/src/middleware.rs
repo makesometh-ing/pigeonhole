@@ -1,5 +1,3 @@
-//! Client IP lookup, request ids, logging, and HTTP limits.
-
 use std::error::Error as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -19,7 +17,6 @@ use tracing::{Span, info, info_span};
 use crate::error::ApiError;
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
-// See spec sections 5.6 and 9.3.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
 pub(crate) fn apply(router: Router, trusted_proxy_hops: u32, timeout: Duration) -> Router {
@@ -78,6 +75,9 @@ fn client_ip(request: &Request, trusted_proxy_hops: u32) -> IpAddr {
     let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
         return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
     };
+    // Count entries from the right end of X-Forwarded-For, across all header fields.
+    // With n trusted proxies, the n-th entry from the right is the client IP.
+    // Use the peer address with zero trusted proxies or an absent or invalid entry.
     let forwarded = trusted_proxy_hops.checked_sub(1).and_then(|offset| {
         request
             .headers()

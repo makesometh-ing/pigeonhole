@@ -1,9 +1,9 @@
-//! HTTP router assembly shared by the service and its integration tests.
+//! Assembles the HTTP router used by the service and its integration tests.
 
 use axum::Router;
 use pigeonhole_api::AppState;
 
-/// Builds the HTTP router for the service.
+/// Combines the HTTP routes under one router with shared request budgets.
 ///
 /// ```
 /// let db = sea_orm::DatabaseConnection::default();
@@ -14,6 +14,8 @@ use pigeonhole_api::AppState;
 /// ```
 pub fn app(state: &AppState) -> Router {
     let public = pigeonhole_api::public_router(state.clone());
+    // MCP tools call this REST router directly.
+    // The HTTP middleware supplies the request id required by the REST API.
     let rest = pigeonhole_api::with_http_middleware(state, public.clone());
     let mcp = pigeonhole_api::with_mcp_auth(state.clone(), pigeonhole_mcp::router(rest));
     let routes = public

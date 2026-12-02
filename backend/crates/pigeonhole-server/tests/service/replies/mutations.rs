@@ -1,5 +1,3 @@
-//! Message edits and deletes over REST and MCP.
-
 use anyhow::{Context, Result};
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};

@@ -1,4 +1,4 @@
-//! `TypeID` prefixes for bots, channels, threads, and replies.
+//! Defines typed ids for bots, channels, threads, and replies.
 
 use std::fmt::{self, Display};
 
@@ -73,7 +73,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    /// Returns the UUID in the message id.
+    /// Returns the UUID used to store the thread or reply.
     #[must_use]
     pub fn uuid(self) -> Uuid {
         match self {

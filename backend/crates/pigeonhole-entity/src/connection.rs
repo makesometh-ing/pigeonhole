@@ -1,6 +1,6 @@
-//! Rows and relations for connections between bots.
+//! Stores connections between bots.
 //!
-//! Each row has the two bot ids in UUID order. The ids form the primary key.
+//! Each pair has one row keyed by the two bot ids in UUID order.
 
 use sea_orm::entity::prelude::{
     ActiveModelBehavior, DateTimeUtc, DeriveEntityModel, DerivePrimaryKey, DeriveRelation,

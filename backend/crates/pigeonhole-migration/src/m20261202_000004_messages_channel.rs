@@ -1,5 +1,3 @@
-//! Index for finding a channel's messages.
-
 use sea_orm_migration::prelude::{
     ConnectionTrait, DbErr, DeriveMigrationName, MigrationTrait, SchemaManager, async_trait,
 };

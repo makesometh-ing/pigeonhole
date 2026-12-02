@@ -1,5 +1,3 @@
-//! Forum channel creation, thread posting, and inbox items over REST and MCP.
-
 #[path = "channels/audience.rs"]
 mod audience;
 #[path = "channels/follow.rs"]

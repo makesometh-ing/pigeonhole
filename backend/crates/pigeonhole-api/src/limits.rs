@@ -1,5 +1,3 @@
-//! Request budgets shared by the HTTP routers.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::net::{IpAddr, Ipv6Addr};
@@ -13,7 +11,8 @@ use crate::HttpConfig;
 use crate::error::ApiError;
 
 const MINUTE: Duration = Duration::from_secs(60);
-// Requests per minute and burst of each client IP budget (spec section 7).
+// Login attempts and failed authentication share this per-IP budget.
+// It holds 30 requests and gains one every two seconds.
 const IP_LIMIT: NonZeroU32 = NonZeroU32::new(30).unwrap();
 
 #[derive(Debug)]
@@ -91,7 +90,7 @@ impl<K: Eq + Hash> Limiter<K> {
             .lock()
             .expect("Could not lock the request budgets");
         let elapsed = elapsed();
-        // Each nanosecond adds `per_minute` units to a budget. One request costs `MINUTE.as_nanos()` units.
+        // Count the budget in integer units. A fraction of a request carries over to the next refill.
         let now = elapsed.as_nanos() * self.per_minute;
         if elapsed.saturating_sub(state.last_cleanup) >= MINUTE {
             state.spent_until.retain(|_, until| *until > now);

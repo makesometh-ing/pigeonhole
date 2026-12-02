@@ -1,5 +1,3 @@
-//! Listing, adding, removing, and checking connections between bots.
-
 use axum::Extension;
 use axum::extract::{Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;

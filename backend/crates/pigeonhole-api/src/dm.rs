@@ -1,5 +1,3 @@
-//! Opening the direct channel between two connected bots.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -83,7 +81,8 @@ async fn open_channel(
         return Ok((StatusCode::CREATED, id));
     }
 
-    // Read the channel in a new statement after the concurrent insert commits.
+    // The insert waits for a concurrent insert of the same pair to commit.
+    // Read the channel in a new statement to see that commit.
     let existing = channel::Entity::find()
         .filter(channel::Column::Kind.eq(channel::ChannelKind::Direct))
         .filter(channel::Column::DeletedAt.is_null())

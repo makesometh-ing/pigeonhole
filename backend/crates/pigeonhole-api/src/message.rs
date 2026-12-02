@@ -1,5 +1,3 @@
-//! Edits and deletes of threads and replies by their authors.
-
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -197,7 +195,8 @@ async fn delete(
             message::Column::Id.is_in([row.id, row.thread_id]),
         ),
     };
-    // Lock the messages in id order, as the server does for a mark, so that a delete and a mark can't deadlock.
+    // Lock the messages in id order. A mark locks them in the same order.
+    // A request waits while the other holds a lock on the same message.
     message::Entity::find()
         .filter(locked)
         .filter(message::Column::DeletedAt.is_null())

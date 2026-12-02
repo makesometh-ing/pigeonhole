@@ -1,5 +1,3 @@
-//! Admin API routes for operator login and bot management.
-
 use axum::Extension;
 use axum::extract::{Query, State, rejection::QueryRejection};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -27,10 +25,9 @@ use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
 use crate::write::begin_write;
 
-// See spec section 3.
 const API_KEY_BYTES: usize = 32;
 
-// See spec section 5.6.
+// Display name and description limits are in Unicode code points.
 const MAX_DISPLAY_NAME: usize = 80;
 const MAX_DESCRIPTION: usize = 1000;
 
@@ -64,7 +61,7 @@ pub(crate) struct UpdateBot {
     #[serde(default, deserialize_with = "present")]
     #[expect(
         clippy::option_option,
-        reason = "An absent description leaves it unchanged. JSON null clears it."
+        reason = "Omitting the description keeps its value. JSON null clears it."
     )]
     description: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]

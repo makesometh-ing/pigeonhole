@@ -1,5 +1,3 @@
-//! Request extractors with REST API error responses.
-
 use std::str::FromStr;
 
 use axum::Json;

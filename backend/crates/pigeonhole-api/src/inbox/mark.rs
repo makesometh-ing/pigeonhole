@@ -1,5 +1,3 @@
-//! Marks for the caller's inbox items at the revisions the caller saw.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::Extension;
@@ -24,7 +22,8 @@ use crate::bot::Bot;
 use crate::error::{ApiError, FieldError};
 use crate::write::begin_write;
 
-// See spec section 6.2 for the mark limit.
+// Maximum marks in one request.
+// This caps the number of messages and inbox items the server can lock in one request.
 const MAX_MARKS: usize = 200;
 
 #[derive(Deserialize)]
@@ -133,7 +132,7 @@ pub(crate) async fn mark(
         .map_err(internal)?;
     transaction.commit().await.map_err(internal)?;
 
-    // Each updated inbox item was new before its first mark at the current revision.
+    // Rebuild outcomes in request order from the state before the batch.
     states.extend(updated.iter().map(|&id| (id, inbox_item::State::New)));
     let results = request
         .messages
@@ -154,8 +153,8 @@ async fn lock_messages(
             inbox_item::Column::MessageId.is_in(marks.iter().map(|mark| mark.message_id.uuid())),
         )
         .select_only();
-    // Lock channels before messages. A channel's messages are removed from a bot's inbox
-    // when the channel is deleted or the bot loses access or unfollows.
+    // Lock the channels first.
+    // Channel deletion, access changes, and unfollows take the channel lock first too.
     let channels = channel::Entity::find()
         .filter(channel::Column::DeletedAt.is_null())
         .filter(
@@ -173,6 +172,7 @@ async fn lock_messages(
         .into_tuple::<Uuid>()
         .all(transaction)
         .await?;
+    // Take shared locks on messages in id order. A message delete uses the same order.
     let messages = message::Entity::find()
         .filter(message::Column::DeletedAt.is_null())
         .filter(message::Column::ChannelId.is_in(channels))
@@ -225,8 +225,8 @@ async fn update_inbox_items(
     }
     let (ids, revisions): (Vec<_>, Vec<_>) = current.into_iter().unzip();
 
-    // Lock inbox items to update in message id order.
-    // Concurrent batches then lock shared inbox items in the same order and can't deadlock.
+    // Lock the inbox items in message id order.
+    // A mark waits while another mark holds a lock on the same inbox item.
     transaction
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
