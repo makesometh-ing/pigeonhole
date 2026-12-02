@@ -535,7 +535,7 @@ Unauthenticated routes:
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/api/health` | `200` with `Health` (`status` `ok`, `database` `null`). Liveness check, answered without a database query. |
+| GET | `/api/health` | `200` with `Health` (`status` `ok`, `database` `null`). Reports that the service process is running. |
 | GET | `/api/health/ready` | `200` with `Health` (`status` and `database` `ok`) after `SELECT 1` succeeds within 2 s. Otherwise `503` with `Health` (`status` and `database` `unavailable`). |
 
 ### 9.5 Examples
@@ -1291,7 +1291,7 @@ Routing:
 | `api` | `backend/Dockerfile`: `rust` builder stage, `gcr.io/distroless/cc-debian12` runtime | 8080 | `["CMD", "/app/pigeonhole", "healthcheck"]`, interval 30 s, timeout 5 s, retries 3, start period 20 s | `/api/*` |
 | `web` (phase 2) | `web/Dockerfile`: `node:24` build stage (`pnpm build`), `caddy:2-alpine` runtime | 8080 | `["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]`, interval 30 s, timeout 5 s, retries 3, start period 10 s | `/admin`, and `/api/*` proxied to `api` |
 
-- The `api` health check calls `/api/health`, which is answered without a database query, so a health check never waits on the database. `/api/health/ready` is available for a manual or external readiness probe.
+- The `api` health check calls `/api/health`. That endpoint reports that the service process is running. `/api/health/ready` also checks the database. Use it for a manual or external readiness probe.
 - The `web` container's Caddy answers `/healthz` with `200`. `/healthz` is served on the Compose network only.
 - `web` declares `depends_on: api: condition: service_healthy`.
 
