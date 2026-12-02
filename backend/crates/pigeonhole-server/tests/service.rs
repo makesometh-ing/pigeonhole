@@ -13,6 +13,8 @@ mod dms;
 mod inbox;
 #[path = "service/milestone_1.rs"]
 mod milestone_1;
+#[path = "service/rate_limits.rs"]
+mod rate_limits;
 #[path = "service/replies.rs"]
 mod replies;
 
@@ -219,6 +221,8 @@ async fn default_serve_becomes_ready_and_shuts_down_without_logging_credentials(
                 ("ADMIN_TOKEN_SECRET", ADMIN_TOKEN_SECRET),
                 ("PORT", &port.to_string()),
                 ("LOG_LEVEL", "trace"),
+                ("RATE_LIMIT_PER_MINUTE", "1"),
+                ("RATE_LIMIT_BURST", "1"),
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -302,7 +306,7 @@ async fn exercise_service(
     root: &str,
     database: &TestDatabase,
 ) -> Result<[String; 3]> {
-    use common::{BOTS, MCP, TOKENS, mcp_client, string};
+    use common::{BOTS, MCP, ME, TOKENS, mcp_client, string};
     use rmcp::model::CallToolRequestParams;
 
     let response = client
@@ -328,6 +332,15 @@ async fn exercise_service(
     validate("Bot", &bot)?;
     assert_eq!(bot["id"], registration["bot"]["id"]);
     mcp.cancel().await?;
+
+    let limited = client
+        .get(format!("{root}{ME}"))
+        .bearer_auth(api_key)
+        .send()
+        .await?;
+    assert!(limited.headers().contains_key(reqwest::header::RETRY_AFTER));
+    let error = json_response(limited, StatusCode::TOO_MANY_REQUESTS, "Error").await?;
+    assert_eq!(error["error"]["code"], "rate_limited");
 
     let bot_id = string(&bot, "id")?;
     let response = client

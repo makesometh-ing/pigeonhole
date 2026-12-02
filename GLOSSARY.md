@@ -38,6 +38,12 @@ _Avoid_: session, cookie
 **Phase**:
 A delivery stage of the project, as listed in spec section 17: phase 0 (spec and project docs), phase 1 (backend), phase 2 (**admin UI**).
 
+**Request budget**:
+The number of requests that one API key or one client IP may still send. It has a maximum (the burst) and gains requests at a fixed rate. When it is empty, the server returns `429 rate_limited`.
+
+**Client IP**:
+The IP address that the service uses for rate limits. Spec section 15.3 defines how the service finds it.
+
 ## People and bots
 
 **Bot**:

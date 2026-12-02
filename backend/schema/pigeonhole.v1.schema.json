@@ -415,7 +415,7 @@
           "type": "object",
           "required": ["code", "message", "details"],
           "properties": {
-            "code": { "enum": ["bad_request", "unauthorized", "forbidden", "not_connected", "direct_channel", "not_found", "conflict", "last_admin", "payload_too_large", "validation_failed", "rate_limited", "internal"] },
+            "code": { "enum": ["bad_request", "unauthorized", "forbidden", "not_connected", "direct_channel", "not_found", "conflict", "last_admin", "payload_too_large", "validation_failed", "rate_limited", "request_timeout", "internal"] },
             "message": { "type": "string" },
             "details": {
               "anyOf": [

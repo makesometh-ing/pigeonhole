@@ -13,7 +13,6 @@ use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
     EntityTrait, FromQueryResult, IntoActiveModel, QueryFilter, QuerySelect, Select, Set,
-    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -26,6 +25,7 @@ use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::connection;
 use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
+use crate::write::begin_write;
 
 // See spec section 3.
 const API_KEY_BYTES: usize = 32;
@@ -177,9 +177,7 @@ pub(crate) async fn update_bot(
     ApiJson(update): ApiJson<UpdateBot>,
 ) -> Result<Response, ApiError> {
     update.validate()?;
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let row = lock_bot(bot_id, &transaction, &request_id).await?;
@@ -213,9 +211,7 @@ pub(crate) async fn rotate_key(
     ApiPath(bot_id): ApiPath<BotId>,
 ) -> Result<Response, ApiError> {
     let key = new_key(&request_id)?;
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     lock_bot(bot_id, &transaction, &request_id).await?;
@@ -301,7 +297,7 @@ async fn insert_bot(
         created_at: now,
         updated_at: now,
     };
-    let transaction = db.begin().await?;
+    let transaction = begin_write(db).await?;
     let row = bot::Entity::insert(row.into_active_model())
         .exec_with_returning(&transaction)
         .await?;

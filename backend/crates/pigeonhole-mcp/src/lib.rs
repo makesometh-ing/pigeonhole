@@ -8,6 +8,7 @@ mod page;
 use std::borrow::Cow;
 
 use std::fmt::{Display, Write as _};
+use std::net::IpAddr;
 use std::sync::{Arc, LazyLock};
 
 use axum::Router;
@@ -551,6 +552,9 @@ impl Server {
             .method(method)
             .uri(uri)
             .header(header::AUTHORIZATION, authorization);
+        if let Some(&ip) = parts.extensions.get::<IpAddr>() {
+            request = request.extension(ip);
+        }
         let body = match body {
             Some(value) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");

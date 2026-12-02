@@ -1,10 +1,11 @@
 //! Postgres and HTTP helpers for integration tests.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use pigeonhole_api::{AppState, operator::Operator};
+use pigeonhole_api::{AppState, HttpConfig, operator::Operator};
 use pigeonhole_domain::BotId;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
@@ -76,6 +77,15 @@ pub(crate) struct TestService {
 
 impl TestService {
     pub(crate) async fn start() -> Result<Self> {
+        // Pagination and reply depth tests send many requests in one burst.
+        Self::start_with_http(
+            HttpConfig::default()
+                .with_rate_limit_burst(NonZeroU32::new(1_000).context("Missing test burst")?),
+        )
+        .await
+    }
+
+    pub(crate) async fn start_with_http(http: HttpConfig) -> Result<Self> {
         let database = TestDatabase::start().await?;
         let db = database.connect().await?;
         pigeonhole_migration::migrate(&db).await?;
@@ -84,7 +94,7 @@ impl TestService {
             ADMIN_PASSWORD,
             ADMIN_TOKEN_SECRET.as_bytes(),
         );
-        let router = pigeonhole_server::app(AppState::new(db, operator));
+        let router = pigeonhole_server::app(&AppState::new(db, operator, http));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let client = Client::builder()
@@ -92,7 +102,13 @@ impl TestService {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5))
             .build()?;
-        let task = tokio::spawn(async move { axum::serve(listener, router).await });
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+        });
         Ok(Self {
             task,
             client,

@@ -12,6 +12,7 @@ mod dm;
 mod error;
 mod health;
 mod inbox;
+mod limits;
 mod message;
 mod middleware;
 pub mod operator;
@@ -19,29 +20,110 @@ mod page;
 mod posting;
 mod reply;
 mod thread;
+mod write;
+
+use std::future::{Ready, ready};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
+use axum::handler::Handler as _;
 use axum::http::{StatusCode, header};
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
 
+use crate::limits::Limits;
 use crate::operator::Operator;
 
-/// Holds the Postgres connection pool and operator credentials for the HTTP routes.
+/// Sets the API key limit, trusted proxy count, and request timeout.
+#[derive(Clone, Debug)]
+pub struct HttpConfig {
+    per_minute: NonZeroU32,
+    burst: NonZeroU32,
+    trusted_proxy_hops: u32,
+    timeout: Duration,
+    #[cfg(feature = "test-util")]
+    test_time: Option<Arc<std::sync::Mutex<Duration>>>,
+}
+
+impl Default for HttpConfig {
+    /// Uses the default environment values and the timeout from spec section 7.
+    fn default() -> Self {
+        Self {
+            per_minute: NonZeroU32::new(60).unwrap(),
+            burst: NonZeroU32::new(20).unwrap(),
+            trusted_proxy_hops: 1,
+            timeout: Duration::from_secs(15),
+            #[cfg(feature = "test-util")]
+            test_time: None,
+        }
+    }
+}
+
+impl HttpConfig {
+    /// Sets the number of requests each API key budget gains per minute.
+    #[must_use]
+    pub const fn with_rate_limit_per_minute(mut self, per_minute: NonZeroU32) -> Self {
+        self.per_minute = per_minute;
+        self
+    }
+
+    /// Sets how many requests each API key budget can hold.
+    #[must_use]
+    pub const fn with_rate_limit_burst(mut self, burst: NonZeroU32) -> Self {
+        self.burst = burst;
+        self
+    }
+
+    /// Sets the number of trusted proxy hops for client IP lookup.
+    #[must_use]
+    pub const fn with_trusted_proxy_hops(mut self, trusted_proxy_hops: u32) -> Self {
+        self.trusted_proxy_hops = trusted_proxy_hops;
+        self
+    }
+
+    /// Uses test-controlled elapsed time for rate limits.
+    #[cfg(feature = "test-util")]
+    #[must_use]
+    pub fn with_test_time(mut self, elapsed: Arc<std::sync::Mutex<Duration>>) -> Self {
+        self.test_time = Some(elapsed);
+        self
+    }
+
+    /// Sets a shorter request timeout for HTTP integration tests.
+    #[cfg(feature = "test-util")]
+    #[must_use]
+    pub const fn with_test_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+}
+
+/// Holds the Postgres pool, operator credentials, and HTTP settings and limits.
 #[derive(Clone, Debug)]
 pub struct AppState {
     db: DatabaseConnection,
     operator: Operator,
+    limits: Arc<Limits>,
+    trusted_proxy_hops: u32,
+    timeout: Duration,
 }
 
 impl AppState {
     /// Creates the state for the HTTP routes.
     #[must_use]
-    pub const fn new(db: DatabaseConnection, operator: Operator) -> Self {
-        Self { db, operator }
+    pub fn new(db: DatabaseConnection, operator: Operator, http: HttpConfig) -> Self {
+        Self {
+            db,
+            operator,
+            trusted_proxy_hops: http.trusted_proxy_hops,
+            timeout: http.timeout,
+            limits: Arc::new(Limits::new(http)),
+        }
     }
 }
 
@@ -52,12 +134,15 @@ impl AppState {
 /// ```
 /// let db = sea_orm::DatabaseConnection::default();
 /// let operator = pigeonhole_api::operator::Operator::new("operator", "example password", &[0; 32]);
-/// let app = pigeonhole_api::health_router(pigeonhole_api::AppState::new(db, operator));
+/// let http = pigeonhole_api::HttpConfig::default();
+/// let app = pigeonhole_api::health_router(pigeonhole_api::AppState::new(db, operator, http));
 /// ```
 pub fn health_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health::live))
         .route("/api/health/ready", get(health::ready))
+        .method_not_allowed_fallback(method_not_allowed)
+        .route_layer(from_fn(middleware::limit_body))
         .with_state(state)
 }
 
@@ -93,8 +178,11 @@ pub fn public_router(state: AppState) -> Router {
         .route("/inbox/summary", get(inbox::summary))
         .route("/inbox", get(inbox::list))
         .route("/inbox/marks", post(inbox::mark::mark))
-        .with_state(state.clone());
-    Router::new().nest("/api/v1/public", with_bot_auth(state, routes))
+        .method_not_allowed_fallback(method_not_allowed)
+        .route_layer(from_fn(middleware::limit_body))
+        .route_layer(from_fn_with_state(state.clone(), auth::rest_bot))
+        .with_state(state);
+    Router::new().nest("/api/v1/public", routes)
 }
 
 /// Builds the admin API routes. Every route except `/tokens` requires an admin token.
@@ -111,23 +199,37 @@ pub fn admin_router(state: AppState) -> Router {
             "/bots/{bot_id}/connections/{other_bot_id}",
             put(connection::add).delete(connection::remove),
         )
+        .method_not_allowed_fallback(method_not_allowed)
+        .route_layer(from_fn(middleware::limit_body))
         .route_layer(from_fn_with_state(state.clone(), auth::operator))
-        .route("/tokens", post(admin::login))
+        .route(
+            "/tokens",
+            post(admin::login)
+                .fallback(method_not_allowed)
+                .layer(from_fn(middleware::limit_body))
+                .route_layer(from_fn_with_state(state.clone(), auth::login)),
+        )
         .with_state(state);
     Router::new().nest("/api/v1/admin", routes)
 }
 
-/// Applies API key authentication to the routes in a router.
-pub fn with_bot_auth(state: AppState, routes: Router) -> Router {
-    routes.route_layer(from_fn_with_state(state, auth::bot))
+/// Applies API key authentication and the request body limit to MCP routes.
+pub fn with_mcp_auth(state: AppState, routes: Router) -> Router {
+    routes
+        .route_layer(from_fn(middleware::limit_body))
+        .route_layer(from_fn_with_state(state, auth::mcp_bot))
 }
 
-/// Applies request ids, request logging, body limits, and JSON fallbacks.
-pub fn with_http_middleware(routes: Router) -> Router {
-    let routes = routes
-        .fallback(|| async { error::ApiError::not_found() })
-        .method_not_allowed_fallback(|| async { error::ApiError::method_not_allowed() });
-    middleware::apply(routes)
+/// Applies client IP lookup, request ids, request logging, and the request timeout.
+pub fn with_http_middleware(state: &AppState, routes: Router) -> Router {
+    let routes = routes.fallback(
+        (|| async { error::ApiError::not_found() }).layer(from_fn(middleware::limit_body)),
+    );
+    middleware::apply(routes, state.trusted_proxy_hops, state.timeout)
+}
+
+fn method_not_allowed() -> Ready<error::ApiError> {
+    ready(error::ApiError::method_not_allowed())
 }
 
 fn json(status: StatusCode, value: impl Serialize) -> Response {

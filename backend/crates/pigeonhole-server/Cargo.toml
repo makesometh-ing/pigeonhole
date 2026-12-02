@@ -31,6 +31,7 @@ chrono = { workspace = true, features = ["now"] }
 futures-util.workspace = true
 hmac.workspace = true
 jsonschema.workspace = true
+pigeonhole-api = { workspace = true, features = ["test-util"] }
 pigeonhole-domain.workspace = true
 pigeonhole-entity.workspace = true
 reqwest = { workspace = true, features = ["json", "query", "stream"] }

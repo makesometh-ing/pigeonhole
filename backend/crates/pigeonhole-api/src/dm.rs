@@ -8,10 +8,7 @@ use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::channel;
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{
-    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter,
-    TransactionTrait,
-};
+use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter};
 use serde::Deserialize;
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
@@ -20,6 +17,7 @@ use crate::AppState;
 use crate::bot::Bot;
 use crate::channel::get_for_caller;
 use crate::connection;
+use crate::write::begin_write;
 use crate::{body::ApiJson, error::ApiError};
 
 #[derive(Deserialize)]
@@ -34,9 +32,7 @@ pub(crate) async fn open(
     Extension(request_id): Extension<RequestId>,
     ApiJson(request): ApiJson<OpenDm>,
 ) -> Result<Response, ApiError> {
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let pair = connection::ordered_pair(caller.id, request.bot_id);

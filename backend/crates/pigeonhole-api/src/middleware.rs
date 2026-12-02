@@ -1,11 +1,12 @@
-//! Request ids, HTTP logging, and request body limits.
+//! Client IP lookup, request ids, logging, and HTTP limits.
 
 use std::error::Error as _;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::extract::{MatchedPath, Request};
+use axum::extract::{ConnectInfo, MatchedPath, Request};
 use axum::http::{HeaderName, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
@@ -21,13 +22,17 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 // See spec sections 5.6 and 9.3.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
-pub(crate) fn apply(router: Router) -> Router {
+pub(crate) fn apply(router: Router, trusted_proxy_hops: u32, timeout: Duration) -> Router {
     router.layer(
         ServiceBuilder::new()
-            .map_request(|mut request: Request| {
+            .map_request(move |mut request: Request| {
                 request.headers_mut().remove(REQUEST_ID);
                 if let Some(value) = request.headers_mut().get_mut(header::AUTHORIZATION) {
                     value.set_sensitive(true);
+                }
+                if request.extensions().get::<IpAddr>().is_none() {
+                    let ip = client_ip(&request, trusted_proxy_hops);
+                    request.extensions_mut().insert(ip);
                 }
                 request
             })
@@ -61,11 +66,38 @@ pub(crate) fn apply(router: Router) -> Router {
                     })
                     .on_failure(()),
             )
-            .layer(from_fn(limit_body)),
+            .layer(from_fn(move |request, next: Next| async move {
+                tokio::time::timeout(timeout, next.run(request))
+                    .await
+                    .map_err(|_elapsed| ApiError::request_timeout())
+            })),
     )
 }
 
-async fn limit_body(request: Request, next: Next) -> Result<Response, ApiError> {
+fn client_ip(request: &Request, trusted_proxy_hops: u32) -> IpAddr {
+    let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    };
+    let forwarded = trusted_proxy_hops.checked_sub(1).and_then(|offset| {
+        request
+            .headers()
+            .get_all("x-forwarded-for")
+            .iter()
+            .rev()
+            .flat_map(|value| value.as_bytes().rsplit(|&byte| byte == b','))
+            .nth(usize::try_from(offset).ok()?)
+            .and_then(|entry| {
+                std::str::from_utf8(entry)
+                    .ok()?
+                    .trim()
+                    .parse::<IpAddr>()
+                    .ok()
+            })
+    });
+    forwarded.unwrap_or_else(|| peer.ip())
+}
+
+pub(crate) async fn limit_body(request: Request, next: Next) -> Result<Response, ApiError> {
     let max_content_length = u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX);
     if request
         .headers()

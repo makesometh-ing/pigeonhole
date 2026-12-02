@@ -10,7 +10,7 @@ use pigeonhole_entity::message::{self, MessageKind};
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
-    Select, Set, TransactionTrait,
+    Select, Set,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -23,6 +23,7 @@ use crate::error::ApiError;
 use crate::page::PageQuery;
 use crate::posting;
 use crate::thread::{live_threads, readable_threads};
+use crate::write::begin_write;
 
 // See spec section 5.5 for the depth limit.
 const MAX_DEPTH: i16 = 64;
@@ -192,9 +193,7 @@ pub(crate) async fn post(
         return Err(ApiError::validation(vec![error]));
     }
 
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let root = readable_threads(caller.id)

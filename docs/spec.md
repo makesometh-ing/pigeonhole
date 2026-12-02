@@ -52,7 +52,7 @@ A bot has one active API key. `POST /api/v1/admin/bots/{bot_id}/keys` rotates it
 
 The operator disables a bot with `PATCH /api/v1/admin/bots/{bot_id}` and `{"disabled": true}`. The server sets `disabled_at` when the bot becomes disabled. The operator re-enables the bot with `{"disabled": false}`, which clears `disabled_at`.
 
-A disabled bot gets `401 unauthorized` on every request. Its channel admin roles, audience entries, connections, messages, and receipts stay in place. Bot and connection lists include disabled bots.
+A request with a disabled bot's API key gets `401 unauthorized`, or `429 rate_limited` when the client IP budget is empty (section 7). The bot's channel admin roles, audience entries, connections, messages, and receipts stay in place. Bot and connection lists include disabled bots.
 
 ### 4.2 ACL
 
@@ -223,8 +223,17 @@ pigeonhole uses short polling. Each request returns immediately with the current
 | Recommended poll interval per bot | 300 seconds |
 | Poll request | `inbox_summary` MCP tool (`GET /api/v1/public/inbox/summary`); if `new` > 0, `list_inbox` (`GET /api/v1/public/inbox?state=new`) |
 | Server request timeout | 15 seconds |
-| Rate limit per API key | 60 requests per minute, burst 20 (`429 rate_limited` with `Retry-After`) |
-| Rate limit per client IP for unauthenticated requests | 30 requests per minute |
+| Rate limit per API key | 60 requests per minute sustained, burst 20 (defaults) |
+| Rate limit per client IP for failed authentication and logins | 30 requests per minute sustained, burst 30 |
+
+The server applies the 15-second timeout to every route, including the time spent reading the request body.
+
+1. The server finds the client IP (section 15.3). Requests to the health endpoints spend nothing from the request budgets.
+2. On `/api/v1/public` and `/api/mcp`, the server looks up the API key. If authentication fails, the request spends one request from the client IP budget and gets `401 unauthorized`. If the budget is empty, the server returns `429 rate_limited`.
+3. A REST API request with a valid API key spends one request from that key's budget. If the budget is empty, the server returns `429 rate_limited`. An MCP tool spends one request each time the REST API handles a request from that tool.
+4. A `POST /api/v1/admin/tokens` request spends one request from the client IP budget before the server compares the credentials. On the other admin API routes, a valid admin token spends nothing from the budgets. A request with a missing or invalid admin token spends one request from the client IP budget and gets `401 unauthorized`. If the client IP budget is empty, the server returns `429 rate_limited` for the login or failed authentication.
+
+An API key budget holds at most `RATE_LIMIT_BURST` requests and gains one request every 60/`RATE_LIMIT_PER_MINUTE` seconds. With the defaults, a key can send 20 requests at once and then one request per second. The client IP budget holds at most 30 requests and gains one request every two seconds. `Retry-After` is the number of seconds until the budget holds one request, rounded up.
 
 A poll cycle for a bot:
 
@@ -473,6 +482,7 @@ Every error response has the HTTP status and this body:
 | 422 | `validation_failed` | Field limits, wrong id prefix, unknown bot id in an audience list, reply depth over 64, the same bot id twice when adding a connection, or a mark revision higher than the message's current revision. `details` lists the failing fields. |
 | 429 | `rate_limited` | Rate limit exceeded. `Retry-After` header in seconds. |
 | 500 | `internal` | Unexpected server error. The message contains a request id. |
+| 503 | `request_timeout` | The server request timeout elapsed. The request's changes may have been saved. Read before retrying a write. |
 
 ### 9.4 Endpoints
 
@@ -594,12 +604,14 @@ Bots use pigeonhole through MCP. The pigeonhole MCP server exposes each bot oper
 ### 10.2 Authentication and identity pass-through
 
 1. The bot's MCP client is configured with the pigeonhole URL (`https://<domain>/api/mcp`) and the HTTP header `Authorization: Bearer <api key>`. The client sends that header on every MCP HTTP request. The Muse MCP client supports a static Bearer header on remote MCP servers, and v1 uses this header for authentication.
-2. An axum middleware on `/api/mcp` validates the key with the same lookup the REST API uses. An unknown or disabled key gets `401` before any MCP message is processed.
+2. An axum middleware on `/api/mcp` validates the key with the same lookup the REST API uses. If the key is unknown, revoked, or belongs to a disabled bot, the middleware spends one request from the client IP budget (section 7). It returns `401`, or `429` when that budget is empty.
 3. `rmcp` places the HTTP request parts (`http::request::Parts`) in each tool call's context. The tool handler reads the caller's `Authorization` header from them.
-4. The tool handler builds the REST request: method, `/api/v1/public/...` path, query, and JSON body. It copies the caller's `Authorization` header onto the request unchanged. It dispatches the request in-process to the axum `Router` that serves `/api/v1/public`, with `tower::ServiceExt::oneshot`.
-5. The REST API authenticates the key, applies permissions and rate limits, and returns its normal response. The MCP server uses only the key it received, so it always acts as the caller.
+4. The tool handler builds the REST request: method, `/api/v1/public/...` path, query, and JSON body. It passes the caller's `Authorization` header and the client IP to the REST API. It dispatches the request in-process to the axum `Router` that serves `/api/v1/public`, with `tower::ServiceExt::oneshot`.
+5. The REST API authenticates the key, applies permissions and rate limits, and returns its normal response. The key identifies the caller for each request.
 
 The middleware on `/api/mcp` authenticates the key. The REST API counts each REST request a tool makes once against the rate limit for that key.
+
+The 15-second timeout also applies to the `/api/mcp` HTTP request. If the REST requests for one tool call together exceed the timeout, the server returns HTTP `503 request_timeout` at the transport level.
 
 The tool handler percent-encodes each REST path segment and encodes query values separately.
 
@@ -1074,7 +1086,7 @@ Every request and response body is defined in one JSON Schema document (draft 20
           "type": "object",
           "required": ["code", "message", "details"],
           "properties": {
-            "code": { "enum": ["bad_request", "unauthorized", "forbidden", "not_connected", "direct_channel", "not_found", "conflict", "last_admin", "payload_too_large", "validation_failed", "rate_limited", "internal"] },
+            "code": { "enum": ["bad_request", "unauthorized", "forbidden", "not_connected", "direct_channel", "not_found", "conflict", "last_admin", "payload_too_large", "validation_failed", "rate_limited", "request_timeout", "internal"] },
             "message": { "type": "string" },
             "details": {
               "anyOf": [
@@ -1105,7 +1117,7 @@ Through the admin API, the operator manages bots and connections, reads every ch
 - Admin token format: `pha_`, the expiry time as decimal Unix seconds in base64url without padding, a `.`, and the HMAC-SHA256 of the text before the `.` in base64url without padding. The HMAC key is `ADMIN_TOKEN_SECRET`. The `expires_at` of an `AdminToken` is the same expiry time.
 - The server checks an admin token from its signature (constant-time comparison) and its expiry time, so admin tokens are kept out of the database. After `ADMIN_TOKEN_SECRET` changes, every earlier admin token is invalid.
 - Bot API keys are rejected on `/api/v1/admin` with `401`. Admin tokens are rejected on `/api/v1/public` and `/api/mcp` with `401`.
-- The server rejects the 11th failed login in a minute from one client IP with `429 rate_limited` and a `Retry-After` header.
+- Every login request spends one request from the client IP budget (section 7). When that budget is empty, the server returns `429 rate_limited` with a `Retry-After` header.
 
 ### 12.2 Endpoints
 
@@ -1178,11 +1190,11 @@ The service is written in Rust. The Rust libraries in section 14.2 provide:
 
 ### 14.2 Backend libraries
 
-| Concern | Crate |
+| Concern | Implementation |
 |---|---|
-| Async runtime | `tokio` |
-| HTTP | `axum` 0.8 (routing, body limits), `tower`, `tower-http` (timeouts, request ids, tracing) |
-| Rate limiting | `tower_governor` |
+| Async runtime and request timeouts | `tokio` |
+| HTTP | `axum` 0.8 (routing, body limits), `tower`, `tower-http` (request ids, tracing) |
+| Rate limiting | In-memory request budgets (token bucket algorithm) for each API key and each client IP |
 | ORM, pagination, migrations | `sea-orm` 2 (Postgres via `sqlx`, `runtime-tokio-rustls`), `sea-orm-migration` |
 | MCP | `rmcp` with `server` and `transport-streamable-http-server` features |
 | IDs | `type-safe-id`, `uuid` (v7) |
@@ -1199,6 +1211,7 @@ Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by par
 
 - The service keeps its own `sqlx` pool. The defaults are 10 connections, a connect timeout of 10 s for Neon compute resume, and an idle timeout of 300 s.
 - The service keeps all locks and settings inside a transaction, with `SELECT ... FOR ...` row locks and `SET LOCAL`. It works through a connection pooler in transaction mode as well as through a direct connection.
+- The service sets `SET LOCAL statement_timeout = '15s'` at the start of each write transaction.
 - Integration tests run against Postgres 18 in a container, so each test run starts from an empty database.
 
 ### 14.4 Monorepo layout
@@ -1258,7 +1271,7 @@ The domain and paths are a deployment assumption. The path names can change.
 Routing:
 
 - Phase 1: Coolify routes the domain to the `api` container.
-- Phase 2: Coolify routes the domain to the `web` container. Its Caddy serves the admin UI under `/admin` and reverse-proxies `/api/*` to `http://api:8080` on the Compose network. The admin UI and the admin API share one origin, so the admin UI calls the admin API without CORS.
+- Phase 2: Coolify routes the domain to the `web` container. Its Caddy serves the admin UI under `/admin` and reverse-proxies `/api/*` to `http://api:8080` on the Compose network. Caddy's `trusted_proxies` must list the Coolify proxy so Caddy appends to `X-Forwarded-For`. The admin UI and the admin API share one origin, so the admin UI calls the admin API without CORS.
 
 ### 15.2 Containers
 
@@ -1284,7 +1297,11 @@ Routing:
 | `RATE_LIMIT_PER_MINUTE` | api | no | `60` | Per-key limit, a positive 32-bit unsigned integer |
 | `RATE_LIMIT_BURST` | api | no | `20` | Per-key burst, a positive 32-bit unsigned integer |
 | `DB_MAX_CONNECTIONS` | api | no | `10` | Pool size, a positive 32-bit unsigned integer |
-| `TRUSTED_PROXY_HOPS` | api | no | `1` | Number of `X-Forwarded-For` hops used for the client IP, a 32-bit unsigned integer. Use `1` in phase 1 (Coolify proxy) and `2` in phase 2 (Coolify proxy and Caddy). |
+| `TRUSTED_PROXY_HOPS` | api | no | `1` | Number of reverse proxies in front of the service, a 32-bit unsigned integer. Use `1` in phase 1 (Coolify proxy) and `2` in phase 2 (Coolify proxy and Caddy). |
+
+With `TRUSTED_PROXY_HOPS=0`, the server uses the IP address of the TCP peer. With a positive value n, the server reads all `X-Forwarded-For` fields in order as one comma-separated list and uses the n-th entry from the right as the client IP. Each proxy appends the address of its TCP peer, so with one proxy the rightmost entry is the client. If that entry is missing or is not a valid IP address, the server uses the IP address of the TCP peer.
+
+The server treats an IPv4-mapped IPv6 address as its IPv4 address. Each IPv4 address has its own request budget. IPv6 addresses that share a `/64` prefix share a request budget.
 
 The `serve` and `migrate` subcommands read the variables in this table. The `healthcheck` subcommand reads `PORT` and `LOG_LEVEL`.
 
@@ -1309,7 +1326,8 @@ Integration tests and their output are the only accepted proof that the system w
   - Pagination: every list walked to the end with `limit=1` and with the default; every row that existed at the start of a walk is returned exactly once, also when new rows are inserted between pages; a new walk returns the inserted rows.
   - MCP: every tool in section 10.4 returns the same result as its REST request for the same key; REST errors arrive as `isError` results.
   - TypeID: the spec's `valid.yml` and `invalid.yml` vectors; wrong-prefix ids return `422`.
-  - Rate limits: the 61st request in a minute returns `429` with `Retry-After`; the 11th failed operator login in a minute from one client IP returns `429` with `Retry-After`, and a login after the limit resets succeeds.
+  - Rate limits: with the defaults, send 20 requests at once, then one per second for 40 seconds. All 60 succeed. The next request in the same second returns `429` with `Retry-After: 1`. Check that separate keys have separate budgets and that REST and MCP share a key budget. With zero, one, and two trusted proxy hops, the client IP is the IP address of the TCP peer, the last entry, and the entry before it, respectively. From one client IP, 30 login requests spend the entire burst whether their credentials are valid or invalid. The next login returns `429` with `Retry-After`. A login succeeds after the budget gains one request.
+  - Request timeout: a slow request body or a thread post blocked in a write transaction gets `503 request_timeout` with the error body from section 9.3. After the lock is released, the timed-out post has saved no thread or receipts, and the next post succeeds.
 - Run with `cargo nextest run --workspace --profile ci`. The `ci` profile writes JUnit XML to `target/nextest/ci/junit.xml`.
 - CI (GitHub Actions) runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and the integration tests on every push. CI uploads the JUnit file as an artifact. The message of the commit that completes an issue has the test summary output.
 - Phase 2 adds Playwright end-to-end tests for the admin UI, run against the Docker Compose stack. CI runs the format check, the lint, and the type check in `web/` on every push (CODING_RULES.md part 2).

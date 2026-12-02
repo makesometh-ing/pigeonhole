@@ -13,7 +13,6 @@ use sea_orm::sea_query::{
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Select,
-    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -24,6 +23,7 @@ use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
+use crate::write::begin_write;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -189,9 +189,7 @@ pub(crate) async fn create(
     ApiJson(request): ApiJson<CreateChannel>,
 ) -> Result<Response, ApiError> {
     let admin_ids = request.validate(caller.id)?;
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let registered = bot::Entity::find()

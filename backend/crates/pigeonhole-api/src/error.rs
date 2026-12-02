@@ -4,9 +4,10 @@ use std::backtrace::Backtrace as ErrorTrace;
 use std::borrow::Cow;
 use std::error::Error as _;
 use std::fmt::Display;
+use std::num::NonZeroU16;
 
 use axum::extract::rejection::JsonRejection;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
@@ -20,6 +21,7 @@ pub(crate) struct ApiError {
     code: &'static str,
     message: Cow<'static, str>,
     details: Option<Vec<FieldError>>,
+    retry_after: Option<NonZeroU16>,
     _trace: ErrorTrace,
 }
 
@@ -110,6 +112,24 @@ impl ApiError {
         )
     }
 
+    pub(crate) fn rate_limited(retry_after: NonZeroU16) -> Self {
+        let mut error = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Rate limit exceeded.",
+        );
+        error.retry_after = Some(retry_after);
+        error
+    }
+
+    pub(crate) fn request_timeout() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "request_timeout",
+            "Request timed out.",
+        )
+    }
+
     pub(crate) fn validation(details: Vec<FieldError>) -> Self {
         let mut error = Self::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -163,6 +183,7 @@ impl ApiError {
             code,
             message: message.into(),
             details: None,
+            retry_after: None,
             _trace: ErrorTrace::capture(),
         }
     }
@@ -214,10 +235,14 @@ impl IntoResponse for ApiError {
             },
         );
         if self.status == StatusCode::UNAUTHORIZED {
-            response.headers_mut().insert(
-                axum::http::header::WWW_AUTHENTICATE,
-                axum::http::HeaderValue::from_static("Bearer"),
-            );
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds.get()));
         }
         response
     }

@@ -9,7 +9,7 @@ use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{channel, message};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
-    Select, Set, TransactionTrait,
+    Select, Set,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -22,6 +22,7 @@ use crate::channel::{accessible_channels, require_access};
 use crate::error::ApiError;
 use crate::page::PageQuery;
 use crate::posting;
+use crate::write::begin_write;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,9 +129,7 @@ pub(crate) async fn post(
 ) -> Result<Response, ApiError> {
     request.validate()?;
 
-    let transaction = state
-        .db
-        .begin()
+    let transaction = begin_write(&state.db)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let channel = posting::lock_channel(&transaction, channel_id, caller.id, &request_id).await?;

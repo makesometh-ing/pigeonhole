@@ -4,7 +4,7 @@ mod config;
 
 use std::collections::HashSet;
 use std::env;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -87,7 +87,8 @@ async fn run(filter: Result<EnvFilter>) -> Result<()> {
         );
         axum::serve(
             listener,
-            pigeonhole_server::app(AppState::new(db, config.operator)),
+            pigeonhole_server::app(&AppState::new(db, config.operator, config.http))
+                .into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(shutdown())
         .await

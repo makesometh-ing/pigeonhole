@@ -20,6 +20,7 @@ use crate::body::ApiPath;
 use crate::bot::{Bot, list_response};
 use crate::error::{ApiError, FieldError};
 use crate::page::PageQuery;
+use crate::write::begin_write;
 
 pub(crate) async fn list(
     State(state): State<AppState>,
@@ -81,6 +82,9 @@ pub(crate) async fn add(
     }
 
     let [low, high] = ordered_pair(bot_id, other_bot_id);
+    let transaction = begin_write(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
     let result = connection::Entity::insert(connection::ActiveModel {
         bot_low: Set(low.uuid()),
         bot_high: Set(high.uuid()),
@@ -91,10 +95,16 @@ pub(crate) async fn add(
             .do_nothing()
             .to_owned(),
     )
-    .exec_without_returning(&state.db)
+    .exec_without_returning(&transaction)
     .await;
     match result {
-        Ok(_) => Ok(StatusCode::NO_CONTENT),
+        Ok(_) => {
+            transaction
+                .commit()
+                .await
+                .map_err(|error| ApiError::internal(&request_id, error))?;
+            Ok(StatusCode::NO_CONTENT)
+        }
         Err(error)
             if matches!(
                 error.sql_err(),
@@ -113,8 +123,15 @@ pub(crate) async fn remove(
     ApiPath((bot_id, other_bot_id)): ApiPath<(BotId, BotId)>,
 ) -> Result<StatusCode, ApiError> {
     let [low, high] = ordered_pair(bot_id, other_bot_id);
+    let transaction = begin_write(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
     connection::Entity::delete_by_id((low.uuid(), high.uuid()))
-        .exec(&state.db)
+        .exec(&transaction)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    transaction
+        .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     Ok(StatusCode::NO_CONTENT)

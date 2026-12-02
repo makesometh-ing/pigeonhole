@@ -11,7 +11,7 @@ use pigeonhole_entity::receipt;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set, TransactionTrait,
+    QuerySelect, QueryTrait, Select, Set,
 };
 use serde::Deserialize;
 use tower_http::request_id::RequestId;
@@ -25,6 +25,7 @@ use crate::error::{ApiError, FieldError};
 use crate::posting;
 use crate::reply::Reply;
 use crate::thread::Thread;
+use crate::write::begin_write;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,7 +118,7 @@ async fn edit(
 ) -> Result<message::Model, ApiError> {
     changes.validate()?;
     let internal = |error| ApiError::internal(request_id, error);
-    let transaction = state.db.begin().await.map_err(internal)?;
+    let transaction = begin_write(&state.db).await.map_err(internal)?;
     let channel_id = message_channel(&transaction, id, request_id).await?;
     posting::lock_channel(&transaction, channel_id, caller, request_id)
         .await
@@ -174,7 +175,7 @@ async fn delete(
     request_id: &RequestId,
 ) -> Result<Response, ApiError> {
     let internal = |error| ApiError::internal(request_id, error);
-    let transaction = state.db.begin().await.map_err(internal)?;
+    let transaction = begin_write(&state.db).await.map_err(internal)?;
     let channel_id = message_channel(&transaction, id, request_id).await?;
     lock_for_message_write(&transaction, channel_id, caller, request_id)
         .await

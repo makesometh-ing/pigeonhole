@@ -5,7 +5,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use pigeonhole_api::operator::Operator;
+use pigeonhole_api::{HttpConfig, operator::Operator};
 use sea_orm::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
@@ -19,19 +19,14 @@ const MIN_PASSWORD_CODE_POINTS: usize = 16;
 const MIN_TOKEN_SECRET_BYTES: usize = 32;
 
 // See spec section 15.3.
-const DEFAULT_MAX_CONNECTIONS: &str = "10";
+const DEFAULT_MAX_CONNECTIONS: NonZeroU32 = NonZeroU32::new(10).unwrap();
 const DEFAULT_PORT: &str = "8080";
-const DEFAULT_RATE_LIMIT_PER_MINUTE: &str = "60";
-const DEFAULT_RATE_LIMIT_BURST: &str = "20";
-const DEFAULT_TRUSTED_PROXY_HOPS: &str = "1";
 
 pub(crate) struct Config {
     pub(crate) database: ConnectOptions,
     pub(crate) port: u16,
     pub(crate) operator: Operator,
-    _rate_limit_per_minute: NonZeroU32,
-    _rate_limit_burst: NonZeroU32,
-    _trusted_proxy_hops: u32,
+    pub(crate) http: HttpConfig,
 }
 
 impl Config {
@@ -59,7 +54,8 @@ impl Config {
             "ADMIN_TOKEN_SECRET must contain at least {MIN_TOKEN_SECRET_BYTES} bytes"
         );
 
-        let max_connections = positive_integer("DB_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS)?;
+        let max_connections =
+            positive_integer("DB_MAX_CONNECTIONS")?.unwrap_or(DEFAULT_MAX_CONNECTIONS);
         let mut database = ConnectOptions::new(url);
         database
             .max_connections(max_connections.get())
@@ -72,16 +68,7 @@ impl Config {
             database,
             port: port()?,
             operator: Operator::new(&username, &password, secret.as_bytes()),
-            _rate_limit_per_minute: positive_integer(
-                "RATE_LIMIT_PER_MINUTE",
-                DEFAULT_RATE_LIMIT_PER_MINUTE,
-            )?,
-            _rate_limit_burst: positive_integer("RATE_LIMIT_BURST", DEFAULT_RATE_LIMIT_BURST)?,
-            _trusted_proxy_hops: read("TRUSTED_PROXY_HOPS")?
-                .as_deref()
-                .unwrap_or(DEFAULT_TRUSTED_PROXY_HOPS)
-                .parse()
-                .context("TRUSTED_PROXY_HOPS must be a 32-bit unsigned integer")?,
+            http: http_config()?,
         })
     }
 }
@@ -95,11 +82,27 @@ pub(crate) fn port() -> Result<u16> {
     Ok(port.get())
 }
 
-fn positive_integer(name: &str, default: &str) -> Result<NonZeroU32> {
+fn http_config() -> Result<HttpConfig> {
+    let mut http = HttpConfig::default();
+    if let Some(rate) = positive_integer("RATE_LIMIT_PER_MINUTE")? {
+        http = http.with_rate_limit_per_minute(rate);
+    }
+    if let Some(burst) = positive_integer("RATE_LIMIT_BURST")? {
+        http = http.with_rate_limit_burst(burst);
+    }
+    if let Some(hops) = read("TRUSTED_PROXY_HOPS")? {
+        let hops = hops
+            .parse()
+            .context("TRUSTED_PROXY_HOPS must be a 32-bit unsigned integer")?;
+        http = http.with_trusted_proxy_hops(hops);
+    }
+    Ok(http)
+}
+
+fn positive_integer(name: &str) -> Result<Option<NonZeroU32>> {
     read(name)?
-        .as_deref()
-        .unwrap_or(default)
-        .parse()
+        .map(|value| value.parse())
+        .transpose()
         .with_context(|| format!("{name} must be a positive 32-bit unsigned integer"))
 }
 

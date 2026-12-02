@@ -12,7 +12,7 @@ use pigeonhole_entity::{channel, message, receipt};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Statement, TransactionTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Statement,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -22,6 +22,7 @@ use crate::AppState;
 use crate::body::ApiJson;
 use crate::bot::Bot;
 use crate::error::{ApiError, FieldError};
+use crate::write::begin_write;
 
 // See spec section 6.2 for the mark limit.
 const MAX_MARKS: usize = 200;
@@ -105,7 +106,7 @@ pub(crate) async fn mark(
 ) -> Result<Response, ApiError> {
     request.validate()?;
     let internal = |error| ApiError::internal(&request_id, error);
-    let transaction = state.db.begin().await.map_err(internal)?;
+    let transaction = begin_write(&state.db).await.map_err(internal)?;
     let messages = lock_messages(caller.id, &request.messages, &transaction)
         .await
         .map_err(internal)?;
