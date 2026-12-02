@@ -1,5 +1,7 @@
 //! Forum channel creation, thread posting, and inbox items over REST and MCP.
 
+#[path = "channels/audience.rs"]
+mod audience;
 #[path = "channels/manage.rs"]
 mod manage;
 
@@ -187,22 +189,18 @@ async fn channel_admin_ids_are_validated_over_rest_and_mcp() -> Result<()> {
     }
 
     let wrong_prefix = ChannelId::new();
-    for (request, field) in [
+    for (request, fields) in [
         (
-            json!({"title": "Notes", "admin_ids": [BotId::new()]}),
-            "admin_ids",
+            json!({"title": "Notes", "admin_ids": [creator.id, BotId::new(), other.id, BotId::new()]}),
+            &["admin_ids[1]", "admin_ids[3]"][..],
         ),
         (
             json!({"title": "Notes", "admin_ids": [wrong_prefix]}),
-            "admin_ids[0]",
+            &["admin_ids[0]"][..],
         ),
         (
             json!({"title": "Notes", "admin_ids": [other.id, other.id]}),
-            "admin_ids",
-        ),
-        (
-            json!({"title": "Notes", "audience": {"kind": "list", "bot_ids": [wrong_prefix]}}),
-            "audience",
+            &["admin_ids"][..],
         ),
     ] {
         let rest = rest_post(
@@ -214,13 +212,7 @@ async fn channel_admin_ids_are_validated_over_rest_and_mcp() -> Result<()> {
             "Error",
         )
         .await?;
-        assert_validation(&rest, &[field])?;
-        if field == "audience" {
-            assert_eq!(
-                rest["error"]["details"][0]["problem"],
-                "Does not match the request schema."
-            );
-        }
+        assert_validation(&rest, fields)?;
         assert_eq!(
             tool_post(&client, "create_channel", request, "Error").await?,
             rest
@@ -256,19 +248,15 @@ async fn channel_access_controls_posting_and_inbox_items() -> Result<()> {
         &service,
         &author.api_key,
         CHANNELS,
-        &json!({"title": "Notes", "admin_ids": [recipient.id]}),
+        &json!({
+            "title": "Notes", "admin_ids": [recipient.id],
+            "audience": {"kind": "list", "bot_ids": []}
+        }),
         StatusCode::CREATED,
         "Channel",
     )
     .await?;
     let forum_id = string(&forum, "id")?.parse::<ChannelId>()?;
-    let mut restricted = channel::Entity::find_by_id(forum_id.uuid())
-        .one(&db)
-        .await?
-        .context("Missing forum channel")?
-        .into_active_model();
-    restricted.audience = Set(Some(channel::Audience::List));
-    restricted.update(&db).await?;
 
     for (id, request) in [
         (direct_id, json!({"body": "Direct message"})),
@@ -340,6 +328,10 @@ async fn channel_text_limits_apply_over_rest_and_mcp() -> Result<()> {
     for (request, fields) in [
         (json!({"title": ""}), vec!["title"]),
         (
+            json!({"title": "", "audience": {"kind": "list", "bot_ids": [ChannelId::new()]}}),
+            vec!["title", "audience.bot_ids[0]"],
+        ),
+        (
             json!({"title": "é".repeat(201), "description": "é".repeat(4001)}),
             vec!["title", "description"],
         ),
@@ -372,19 +364,20 @@ async fn channel_text_limits_apply_over_rest_and_mcp() -> Result<()> {
     let list = json!({"title": "Notes", "audience": {"kind": "list", "bot_ids": []}});
     validate("CreateChannelRequest", &list)?;
     assert!(create_input.is_valid(&list));
-    let error = rest_post(
+    let rest = rest_post(
         &service,
         &api_key,
         CHANNELS,
         &list,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "Error",
+        StatusCode::CREATED,
+        "Channel",
     )
     .await?;
-    assert_validation(&error, &["audience"])?;
+    let mcp = tool_post(&client, "create_channel", list, "Channel").await?;
+    assert_eq!(rest["audience"], "list");
     assert_eq!(
-        tool_post(&client, "create_channel", list, "Error").await?,
-        error
+        fields_except(&mcp, &["id", "created_at", "updated_at"])?,
+        fields_except(&rest, &["id", "created_at", "updated_at"])?
     );
 
     client.cancel().await?;

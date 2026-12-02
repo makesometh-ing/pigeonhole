@@ -36,7 +36,7 @@ use axum::routing::{get, post, put};
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
 
-use crate::channel::manage;
+use crate::channel::{audience, manage};
 use crate::limits::Limits;
 use crate::operator::Operator;
 
@@ -159,6 +159,10 @@ pub fn public_router(state: AppState) -> Router {
             get(channel::get).patch(manage::edit).delete(manage::delete),
         )
         .route("/channels/{channel_id}/admins", get(manage::list_admins))
+        .route(
+            "/channels/{channel_id}/audience",
+            get(audience::get).put(audience::set),
+        )
         .route(
             "/channels/{channel_id}/admins/{bot_id}",
             put(manage::add_admin).delete(manage::remove_admin),

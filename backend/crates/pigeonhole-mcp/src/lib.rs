@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use crate::channel::{
-    ChangeChannelAdmin, CreateChannel, DeleteChannel, EditChannel, GetChannel, ListChannelAdmins,
-    ListChannels, OpenDm, PostThread, SendDm,
+    ChangeChannelAdmin, CreateChannel, DeleteChannel, EditChannel, ForumChannelPage, GetChannel,
+    ListChannels, OpenDm, PostThread, SendDm, SetChannelAudience,
 };
 use crate::inbox::{ListInbox, MarkDone};
 use crate::message::{
@@ -193,7 +193,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a forum channel with audience everyone. The caller becomes a channel admin, and so does each bot in admin_ids. Returns the channel, including its id.",
+        description = "Create a forum channel. By default every registered bot has access. To limit access, set audience to {\"kind\": \"list\", \"bot_ids\": [...]}. Then only those bots and the channel admins have access. The caller and each bot in admin_ids become channel admins. Returns the channel, including its id.",
         input_schema = schema_for_input::<CreateChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -251,7 +251,7 @@ impl Server {
 
     #[tool(
         description = "List channel admins in order added. The caller must have access to the forum channel. Returns a page of channel admins and next_cursor, which is null on the last page.",
-        input_schema = schema_for_input::<ListChannelAdmins>().expect("Channel admin list input schema must describe an object"),
+        input_schema = schema_for_input::<ForumChannelPage>().expect("Forum channel page input schema must describe an object"),
         output_schema = output_schema("ChannelAdminPage")
     )]
     async fn list_channel_admins(
@@ -304,6 +304,43 @@ impl Server {
             &["channels", channel_id, "admins", bot_id],
             &[],
             None,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "List the bots in a forum channel's audience list in order added. The caller must have access. Returns a page of bots and next_cursor, which is null on the last page. A channel with audience everyone has no list, so the page is empty. Every registered bot has access to it.",
+        input_schema = schema_for_input::<ForumChannelPage>().expect("Forum channel page input schema must describe an object"),
+        output_schema = output_schema("BotPage")
+    )]
+    async fn get_channel_audience(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch_list(&parts, &["channels", id, "audience"], &arguments, &[])
+            .await
+    }
+
+    #[tool(
+        description = "Replace a forum channel's audience. The caller must be a channel admin. Set kind to everyone to give every registered bot access. Set kind to list, with bot_ids, to give access only to those bots and the channel admins. A bot that loses access gets 404 for the channel, and the channel's messages are removed from its inbox. Bots that gain access get the messages posted after this change in their inbox. Returns the updated channel.",
+        input_schema = schema_for_input::<SetChannelAudience>().expect("Audience input schema must describe an object"),
+        output_schema = output_schema("Channel")
+    )]
+    async fn set_channel_audience(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = arguments.remove("channel_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::PUT,
+            &["channels", id, "audience"],
+            &[],
+            Some(Value::Object(arguments)),
         )
         .await
     }

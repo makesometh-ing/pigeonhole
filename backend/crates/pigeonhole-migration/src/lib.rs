@@ -6,6 +6,7 @@ mod m20261202_000001_bots;
 mod m20261202_000002_channels;
 mod m20261202_000003_connections;
 mod m20261202_000004_messages_channel;
+mod m20261202_000005_channel_audience;
 
 use sea_orm_migration::sea_orm::{DatabaseConnection, DbErr};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -20,6 +21,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000002_channels::Migration),
             Box::new(m20261202_000003_connections::Migration),
             Box::new(m20261202_000004_messages_channel::Migration),
+            Box::new(m20261202_000005_channel_audience::Migration),
         ]
     }
 }

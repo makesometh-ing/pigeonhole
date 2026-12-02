@@ -15,7 +15,9 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 
-use super::{accessible_channels, get_for_caller, lock_with_access, require_access};
+use super::{
+    get_for_caller, lock_with_access, remove_inaccessible_inbox_items_for_bot, require_access,
+};
 use crate::AppState;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, timestamp};
@@ -210,20 +212,9 @@ pub(crate) async fn remove_admin(
     if removed.rows_affected == 0 {
         return Err(ApiError::channel_admin_not_found());
     }
-    if accessible_channels(bot_id)
-        .filter(channel::Column::Id.eq(id.uuid()))
-        .one(&transaction)
+    remove_inaccessible_inbox_items_for_bot(&transaction, id, bot_id)
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .is_none()
-    {
-        inbox_item::Entity::delete_many()
-            .filter(inbox_item::Column::ChannelId.eq(id.uuid()))
-            .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
-            .exec(&transaction)
-            .await
-            .map_err(|error| ApiError::internal(&request_id, error))?;
-    }
+        .map_err(|error| ApiError::internal(&request_id, error))?;
     transaction
         .commit()
         .await
@@ -231,7 +222,7 @@ pub(crate) async fn remove_admin(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn begin_admin_write(
+pub(super) async fn begin_admin_write(
     state: &AppState,
     id: ChannelId,
     caller: BotId,
@@ -251,7 +242,7 @@ async fn begin_admin_write(
     Ok((transaction, channel))
 }
 
-fn require_forum(kind: channel::ChannelKind) -> Result<(), ApiError> {
+pub(super) fn require_forum(kind: channel::ChannelKind) -> Result<(), ApiError> {
     match kind {
         channel::ChannelKind::Forum => Ok(()),
         channel::ChannelKind::Direct => Err(ApiError::direct_channel()),

@@ -84,12 +84,26 @@ pub(crate) struct EditChannel {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "The REST API validates the channel id and page.")]
-pub(crate) struct ListChannelAdmins {
+pub(crate) struct ForumChannelPage {
     /// Id of the forum channel.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     channel_id: String,
     #[serde(flatten)]
     page: Page,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "The fields define the tool schema. The REST API validates the input."
+)]
+pub(crate) struct SetChannelAudience {
+    /// Id of the forum channel.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+    #[serde(flatten)]
+    audience: AudienceSetting,
 }
 
 #[derive(JsonSchema)]
@@ -121,7 +135,7 @@ pub(crate) struct CreateChannel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", length(max = 4000), regex(pattern = r"^[^\u0000]*$"))]
     description: Option<String>,
-    /// Defaults to audience everyone.
+    /// Who has access to the forum channel. Defaults to audience everyone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AudienceSetting")]
     audience: Option<AudienceSetting>,
@@ -140,9 +154,11 @@ pub(crate) struct CreateChannel {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[expect(dead_code, reason = "The tool schema describes the audience setting.")]
 enum AudienceSetting {
+    /// Every registered bot has access.
     Everyone,
-    /// Only audience everyone is accepted.
+    /// Bots on this list and channel admins have access.
     List {
+        /// Up to 1,000 unique registered bot ids.
         #[schemars(
             length(max = 1000),
             inner(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$")),
