@@ -47,7 +47,7 @@ enum AudienceSetting {
 #[derive(Serialize)]
 pub(crate) struct Channel {
     id: ChannelId,
-    kind: String,
+    kind: channel::ChannelKind,
     title: Option<String>,
     description: Option<String>,
     audience: Option<String>,
@@ -70,7 +70,7 @@ impl Channel {
         let participant_ids = participants(&row);
         Self {
             id: ChannelId::from_uuid(row.id),
-            kind: row.kind.to_value(),
+            kind: row.kind,
             title: row.title,
             description: row.description,
             audience: row.audience.map(|audience| audience.to_value()),

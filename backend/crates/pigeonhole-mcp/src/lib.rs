@@ -1,6 +1,9 @@
 //! MCP tools and in-process requests to the REST API.
 
 mod channel;
+mod inbox;
+
+use std::borrow::Cow;
 
 use std::fmt::{Display, Write as _};
 use std::sync::{Arc, LazyLock};
@@ -25,6 +28,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use crate::channel::{CreateChannel, GetChannel, PostThread, SendDm};
+use crate::inbox::{ListInbox, MarkDone};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
@@ -193,6 +197,69 @@ impl Server {
             &["channels", channel_id, "threads"],
             &[],
             Some(Value::Object(thread)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Return the caller's inbox summary: the count of new receipts, in total and per channel. Call it first in each poll cycle.",
+        output_schema = output_schema("InboxSummary")
+    )]
+    async fn inbox_summary(
+        &self,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch(&parts, Method::GET, &["inbox", "summary"], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "List the caller's inbox: receipts in one state with their messages, oldest message first. Returns at most 50 by default, and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListInbox>().expect("Inbox input schema must describe an object"),
+        output_schema = output_schema("InboxPage")
+    )]
+    async fn list_inbox(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let values: Vec<_> = ["state", "limit", "cursor"]
+            .into_iter()
+            .filter_map(|field| {
+                let value = arguments.get(field)?;
+                if value.is_null() {
+                    return None;
+                }
+                let value = value
+                    .as_str()
+                    .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed);
+                Some((field, value))
+            })
+            .collect();
+        let query: Vec<_> = values
+            .iter()
+            .map(|(field, value)| (*field, value.as_ref()))
+            .collect();
+        self.dispatch(&parts, Method::GET, &["inbox"], &query, None)
+            .await
+    }
+
+    #[tool(
+        description = "Mark messages done, each at the revision the caller saw in list_inbox. Returns an outcome for each message id: updated, unchanged, stale, or not_found.",
+        input_schema = schema_for_input::<MarkDone>().expect("Mark input schema must describe an object"),
+        output_schema = output_schema("MarkResponse")
+    )]
+    async fn mark_done(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["inbox", "marks"],
+            &[],
+            Some(Value::Object(arguments)),
         )
         .await
     }

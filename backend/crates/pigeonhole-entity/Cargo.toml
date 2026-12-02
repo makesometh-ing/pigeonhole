@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 sea-orm = { workspace = true, features = ["macros", "with-chrono", "with-uuid"] }
+serde = { workspace = true, features = ["derive"] }
 
 [lints]
 workspace = true

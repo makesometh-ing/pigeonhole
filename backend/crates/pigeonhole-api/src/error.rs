@@ -50,6 +50,14 @@ impl ApiError {
         )
     }
 
+    pub(crate) fn bad_query() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Could not read the query string.",
+        )
+    }
+
     pub(crate) fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Route not found.")
     }

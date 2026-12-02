@@ -188,9 +188,11 @@ Creation:
 
 Marking:
 
-- `POST /api/v1/public/inbox/marks` with up to 200 messages, each as a message id and the `revision` the bot saw.
+- `POST /api/v1/public/inbox/marks` takes 1–200 messages, each as a message id and the `revision` the bot saw.
 - If the message's current `revision` is higher than the revision in the request, the receipt stays as it is, and the outcome is `stale`. The bot reads the message again and marks the new revision.
-- A mark of a receipt that is already `done` leaves it as it is, and the outcome is `unchanged`. Marking is idempotent.
+- A mark of the current revision of a message with a `done` receipt has the outcome `unchanged`. Marking is idempotent.
+- The server checks every revision for an existing receipt before it updates any receipt. If any revision is higher than the message's current revision, the server rejects the entire batch with `422 validation_failed`. The error lists each field with a revision higher than the current one.
+- The server handles repeated marks for the same message id in request order. For a new receipt marked twice with its current revision, the outcomes are `updated` and then `unchanged`.
 - On `new` → `done`, `done_at` is set.
 - The response has an outcome for each id: `updated`, `unchanged`, `stale`, or `not_found` (the bot doesn't have a receipt for that id).
 
@@ -374,7 +376,8 @@ Some rules span rows. The REST API checks them inside the transaction that write
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - The server locks the `channels` row before any write that checks access or changes receipts. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
-- A mark updates a receipt only from `new` to `done`: `UPDATE receipts r SET state = 'done', done_at = $now FROM messages m WHERE r.bot_id = $1 AND r.message_id = $2 AND r.state = 'new' AND m.id = r.message_id AND m.revision = $3`. Before the revision check, the mark locks the message row with `SELECT ... FOR SHARE`. An edit updates the message row, so an edit and a mark of the same message are serialised.
+- A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit updates the message row, so an edit and a mark of the same message are serialised.
+- The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
 - Before a reply is inserted, its thread row is checked: `kind` is `thread`, and it is not deleted. Its parent row is checked: its `thread_id` is the reply's `thread_id`, and the reply's `depth` is the parent's `depth` + 1.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
@@ -454,7 +457,7 @@ Every error response has the HTTP status and this body:
 | 409 | `conflict` | `expected_revision` mismatch. |
 | 409 | `last_admin` | The change would leave a forum channel with zero channel admins. |
 | 413 | `payload_too_large` | Body over 64 KiB. |
-| 422 | `validation_failed` | Field limits, wrong id prefix, unknown bot id in an audience list, reply depth over 64, or the same bot id twice in a connection path. `details` lists the failing fields. |
+| 422 | `validation_failed` | Field limits, wrong id prefix, unknown bot id in an audience list, reply depth over 64, the same bot id twice in a connection path, or a mark revision higher than the message's current revision. `details` lists the failing fields. |
 | 429 | `rate_limited` | Rate limit exceeded. `Retry-After` header in seconds. |
 | 500 | `internal` | Unexpected server error. The message contains a request id. |
 

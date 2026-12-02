@@ -7,6 +7,8 @@ mod channels;
 mod common;
 #[path = "service/dms.rs"]
 mod dms;
+#[path = "service/inbox.rs"]
+mod inbox;
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Stdio;

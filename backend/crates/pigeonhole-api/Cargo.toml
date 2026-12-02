@@ -8,7 +8,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-axum = { workspace = true, features = ["json", "matched-path", "tokio"] }
+axum = { workspace = true, features = ["json", "matched-path", "query", "tokio"] }
 base64.workspace = true
 chrono = { workspace = true, features = ["now"] }
 hmac.workspace = true
@@ -16,7 +16,7 @@ http-body-util.workspace = true
 pigeonhole-domain.workspace = true
 pigeonhole-entity.workspace = true
 rand = { workspace = true, features = ["sys_rng"] }
-sea-orm.workspace = true
+sea-orm = { workspace = true, features = ["postgres-array"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_path_to_error.workspace = true

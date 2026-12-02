@@ -32,9 +32,9 @@ pub(crate) struct CreateThread {
 }
 
 #[derive(Serialize)]
-struct Thread {
+pub(crate) struct Thread {
     id: ThreadId,
-    kind: String,
+    kind: message::MessageKind,
     channel_id: ChannelId,
     author_id: Option<BotId>,
     title: Option<String>,
@@ -54,7 +54,7 @@ impl From<message::Model> for Thread {
     fn from(row: message::Model) -> Self {
         Self {
             id: ThreadId::from_uuid(row.id),
-            kind: row.kind.to_value(),
+            kind: row.kind,
             channel_id: ChannelId::from_uuid(row.channel_id),
             author_id: row.author_id.map(BotId::from_uuid),
             title: row.title,

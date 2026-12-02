@@ -11,6 +11,7 @@ mod connection;
 mod dm;
 mod error;
 mod health;
+mod inbox;
 mod middleware;
 pub mod operator;
 mod thread;
@@ -64,6 +65,9 @@ pub fn public_router(state: AppState) -> Router {
         .route("/channels/{channel_id}", get(channel::get))
         .route("/channels/{channel_id}/threads", post(thread::post))
         .route("/dms", post(dm::open))
+        .route("/inbox/summary", get(inbox::summary))
+        .route("/inbox", get(inbox::list))
+        .route("/inbox/marks", post(inbox::mark::mark))
         .with_state(state.clone());
     Router::new().nest("/api/v1/public", with_bot_auth(state, routes))
 }

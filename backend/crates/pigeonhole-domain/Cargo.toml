@@ -8,12 +8,12 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde = { workspace = true, features = ["derive"] }
 type-safe-id = { workspace = true, features = ["serde"] }
+uuid.workspace = true
 
 [dev-dependencies]
-serde = { workspace = true, features = ["derive"] }
 serde_yaml_ng.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true
