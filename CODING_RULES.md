@@ -3958,7 +3958,7 @@ How to apply them:
 | Concern | Tool | Configuration |
 |---|---|---|
 | Type checking | TypeScript compiler, `tsc --noEmit` | `tsconfig.json` extends `@tsconfig/strictest` (source 9) and adds the Solid JSX settings. |
-| Linting | ESLint 9 with a flat config, with type information (typed linting) | `@eslint/js` `recommended`; `typescript-eslint` `strictTypeChecked` (source 5) and `stylisticTypeChecked` (source 6); `eslint-plugin-solid` `v2-strict` (source 8); `@eslint-community/eslint-plugin-eslint-comments` `recommended` with `require-description`; `eslint-config-prettier` last. |
+| Linting | ESLint 10 with a flat config, with type information (typed linting) | `@eslint/js` `recommended`; `typescript-eslint` `strictTypeChecked` (source 5) and `stylisticTypeChecked` (source 6); `eslint-plugin-solid` `v2-strict` (source 8); `@eslint-community/eslint-plugin-eslint-comments` `recommended` with `require-description`; `eslint-config-prettier` last. |
 | Formatting | Prettier | Prettier defaults. `.prettierrc.json` contains `{}`. |
 
 Reasons for these choices:
@@ -3969,6 +3969,23 @@ Reasons for these choices:
 - `@tsconfig/strictest` is the strictest base `tsconfig.json` published in the `tsconfig/bases` repository (source 9).
 - The typescript-eslint configurations turn on no formatting rules, and their publisher recommends Prettier or an equivalent for formatting (source 4). Formatting is checked by Prettier only.
 - With `require-description` and `reportUnusedDisableDirectives`, every lint override is visible and has a reason.
+
+Versions, checked against the npm registry on 2026-12-02:
+
+| Package | Version range in `web/package.json` | Reason |
+|---|---|---|
+| `typescript` | `~6.0.3` | `typescript-eslint` 8.74.0 has the peer dependency `typescript >=4.8.4 <6.1.0`. TypeScript 7.0.2 is outside that range. |
+| `eslint` | `^10.16.0` | Within the peer ranges of `typescript-eslint` 8.74.0, `eslint-plugin-solid` 0.20.1, `@eslint/js` 10, and `@eslint-community/eslint-plugin-eslint-comments` 4.8.1. |
+| `@eslint/js` | `^10.0.1` | Peer dependency `eslint ^10.0.0`. |
+| `typescript-eslint` | `8.74.0` | Source 5 and source 6 are from this release line. |
+| `eslint-plugin-solid` | `0.20.1` | Latest release. It has the `v2` and `v2-strict` configurations (source 8). Versions below 1.0 can change rules in any release, so the version is exact. |
+| `@eslint-community/eslint-plugin-eslint-comments` | `^4.8.1` | Has the flat `recommended` configuration. |
+| `eslint-config-prettier` | `^10.1.9` | Turns off the ESLint rules that conflict with Prettier. |
+| `prettier` | `^3.10.1` | Formatter. |
+| `@tsconfig/strictest` | `^2.0.9` | Source 9. |
+| `globals` | `^17.15.0` | Browser globals for ESLint. |
+
+The exact versions are fixed in `web/pnpm-lock.yaml`. A TypeScript upgrade to 6.1 or later waits for a `typescript-eslint` release with a matching peer range.
 
 ### 2.2 Configuration
 

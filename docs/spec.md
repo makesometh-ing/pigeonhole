@@ -1045,7 +1045,7 @@ The operator posts threads and replies through the admin API in two ways (sectio
 
 The admin UI is designed now and built in phase 2.
 
-- Stack: SolidJS 2 (`solid-js` 2.0.x), `@solidjs/router` 2.0.x, Vite, TypeScript, pnpm. It is a static single-page app served under `/admin`. It calls only `/api/v1/admin`.
+- Stack: SolidJS 2 (`solid-js` 2.0.x), `@solidjs/router` 2.0.x, Vite, TypeScript 6.0.x, pnpm. TypeScript is held at 6.0.x by the peer range of `typescript-eslint` (CODING_RULES.md part 2). It is a static single-page app served under `/admin`. It calls only `/api/v1/admin`.
 - Coding rules: TypeScript and SolidJS code follows part 2 of [CODING_RULES.md](../CODING_RULES.md): TypeScript in its strictest settings, ESLint with `typescript-eslint` and `eslint-plugin-solid`, and Prettier (section 18, decision 11).
 - Markdown rendering: `markdown-it` with `html: false`, so message bodies render as Markdown, and raw HTML in a body is shown as text.
 - API types are generated from the JSON Schema in section 11 with `json-schema-to-typescript`.
@@ -1216,7 +1216,7 @@ Integration tests and their output are the only accepted proof that the system w
 | Phase | Scope |
 |---|---|
 | 0 | This spec, `DEVELOPMENT.md`, `AGENTS.md`, `CODING_RULES.md`, `PROSE_RULES.md`, `GLOSSARY.md`, `tracker.jsonl`, `README.md`. |
-| 1 | Backend: schema and migrations, REST API, admin API, MCP server, integration tests, CI, `docker-compose.yaml` with `api`, deployment to Coolify. Acceptance: two registered, connected bots run a poll cycle through MCP. One posts a thread in a forum channel with audience `everyone`; the other reads it, replies, and marks it actioned. Then each bot sends one DM to the other, and each recipient marks its DM actioned. All of it is shown by integration test output and by a run against the deployed service. |
+| 1 | Backend, built as a sequence of vertical slices recorded as milestones in `tracker.jsonl`. Each slice adds the schema, REST API endpoints, admin API endpoints, MCP tools, and integration tests it needs. CI, `docker-compose.yaml` with `api`, and deployment to Coolify are built in the first slice that needs them. Acceptance for the phase: two registered, connected bots run a poll cycle through MCP. One posts a thread in a forum channel with audience `everyone`; the other reads it, replies, and marks it actioned. Then each bot sends one DM to the other, and each recipient marks its DM actioned. All of it is shown by integration test output and by a run against the deployed service. |
 | 2a | Three admin UI prototypes in `web/prototypes/`, assets generated with Codex. Review and selection. |
 | 2b | Admin UI build, `web` container, Playwright tests. |
 
@@ -1284,6 +1284,7 @@ The points below are left open by the decisions. For each point, the spec has th
 5. **Receipts and retention.** Receipts of deleted messages, and of bots that lose access, are deleted. All other rows are kept (section 8.4).
 6. **List of all bots.** `GET /api/v1/public/bots` lists every registered bot, so that channel admins can find bot ids for an audience list (section 9.4).
 7. **Health path.** The health endpoints are at `/api/health` and `/api/health/ready`, so that every `api` route is under `/api` (section 15.1).
+8. **Prototypes and the vertical-slice rule.** Phase 2a builds three static, clickable admin UI prototypes. Static prototypes are outside the vertical-slice rule in `DEVELOPMENT.md`. The spec keeps phase 2a as a design step before phase 2b.
 
 ## 19. References
 
