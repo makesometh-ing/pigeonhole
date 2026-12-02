@@ -1,5 +1,7 @@
 //! HTTP and subcommand tests for the pigeonhole service.
 
+#[path = "service/auth.rs"]
+mod auth;
 mod common;
 
 use std::net::{Ipv4Addr, TcpListener};
@@ -9,14 +11,17 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use reqwest::{Body, Client, Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use common::{DATABASE_PASSWORD, TestDatabase, TestService, json_response};
+use common::{
+    ADMIN_PASSWORD, ADMIN_TOKEN_SECRET, ADMIN_USERNAME, DATABASE_PASSWORD, TestDatabase,
+    TestService, json_response, validate,
+};
 
 const LIVE: &str = "/api/health";
 const READY: &str = "/api/health/ready";
 const BODY_LIMIT: usize = 64 * 1024;
-const ADMIN_PASSWORD: &str = "éééééééééééééééé";
 
 #[tokio::test]
 async fn liveness_returns_version_and_request_id() -> Result<()> {
@@ -107,6 +112,23 @@ async fn request_bodies_are_limited_to_64_kib() -> Result<()> {
 }
 
 #[tokio::test]
+async fn oversized_content_length_is_rejected_before_the_body_arrives() -> Result<()> {
+    let service = TestService::start().await?;
+    let mut socket = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, service.port)).await?;
+    socket.write_all(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100000000\r\nConnection: close\r\n\r\n").await?;
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(5), socket.read_to_string(&mut response)).await??;
+    let (headers, body) = response
+        .split_once("\r\n\r\n")
+        .context("Missing HTTP body")?;
+    assert!(headers.starts_with("HTTP/1.1 413 "));
+    let error: Value = serde_json::from_str(body)?;
+    validate("Error", &error)?;
+    assert_eq!(error["error"]["code"], "payload_too_large");
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_routes_and_unsupported_methods_return_json_errors() -> Result<()> {
     let service = TestService::start().await?;
     let unknown = service.request(Method::GET, "/api/unknown").send().await?;
@@ -129,6 +151,8 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
         ("ADMIN_USERNAME", Some(" ")),
         ("ADMIN_PASSWORD", None),
         ("ADMIN_PASSWORD", Some("ééééééééééééééé")),
+        ("ADMIN_TOKEN_SECRET", None),
+        ("ADMIN_TOKEN_SECRET", Some("short secret")),
         ("DB_MAX_CONNECTIONS", Some("0")),
         ("RATE_LIMIT_PER_MINUTE", Some("0")),
         ("RATE_LIMIT_BURST", Some("-1")),
@@ -140,8 +164,9 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
         let mut command = binary();
         command.envs([
             ("DATABASE_URL", "postgres://127.0.0.1/pigeonhole"),
-            ("ADMIN_USERNAME", "operator"),
+            ("ADMIN_USERNAME", ADMIN_USERNAME),
             ("ADMIN_PASSWORD", ADMIN_PASSWORD),
+            ("ADMIN_TOKEN_SECRET", ADMIN_TOKEN_SECRET),
         ]);
         match value {
             Some(value) => command.env(name, value),
@@ -165,62 +190,140 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
 #[tokio::test]
 async fn default_serve_becomes_ready_and_shuts_down_without_logging_credentials() -> Result<()> {
     let database = TestDatabase::start().await?;
-    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
-        .local_addr()?
-        .port();
-    let child = binary()
-        .envs([
-            ("DATABASE_URL", database.url.as_str()),
-            ("ADMIN_USERNAME", "operator"),
-            ("ADMIN_PASSWORD", ADMIN_PASSWORD),
-            ("PORT", &port.to_string()),
-            ("LOG_LEVEL", "trace"),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let pid = child.id().context("Missing service process id")?;
-    let output = child.wait_with_output();
-    tokio::pin!(output);
-
     let client = Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(1))
+        .timeout(Duration::from_secs(4))
         .build()?;
-    let address = format!("http://127.0.0.1:{port}{READY}");
-    let wait_ready = async {
-        loop {
-            if let Ok(response) = client.get(&address).send().await
-                && response.status() == StatusCode::OK
-            {
-                return json_response(response, StatusCode::OK, "Health").await;
+
+    for _ in 0..3 {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
+        let child = binary()
+            .envs([
+                ("DATABASE_URL", database.url.as_str()),
+                ("ADMIN_USERNAME", ADMIN_USERNAME),
+                ("ADMIN_PASSWORD", ADMIN_PASSWORD),
+                ("ADMIN_TOKEN_SECRET", ADMIN_TOKEN_SECRET),
+                ("PORT", &port.to_string()),
+                ("LOG_LEVEL", "trace"),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let pid = child.id().context("Missing service process id")?;
+        let output = child.wait_with_output();
+        tokio::pin!(output);
+
+        let root = format!("http://127.0.0.1:{port}");
+        let ready = tokio::select! {
+            ready = tokio::time::timeout(Duration::from_secs(15), wait_for_readiness(&client, &root)) => ready,
+            result = &mut output => {
+                let output = result?;
+                if String::from_utf8_lossy(&output.stdout).contains("Could not listen on port") {
+                    continue;
+                }
+                anyhow::bail!("Service exited before readiness with {}", output.status);
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(ready??, health("ok", Some("ok")));
+
+        let checks = exercise_service(&client, &root, &database);
+        let credentials = tokio::select! {
+            result = checks => result?,
+            result = &mut output => anyhow::bail!("Service exited during requests with {}", result?.status),
+        };
+        let status = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .await?;
+        assert!(status.success(), "Could not send SIGTERM");
+        let output = tokio::time::timeout(Duration::from_secs(5), output).await??;
+        assert!(
+            output.status.success(),
+            "Service exited with {}",
+            output.status
+        );
+
+        for logs in [&output.stdout, &output.stderr] {
+            let logs = String::from_utf8_lossy(logs);
+            for credential in [DATABASE_PASSWORD, ADMIN_PASSWORD, ADMIN_TOKEN_SECRET]
+                .into_iter()
+                .chain(credentials.iter().map(String::as_str))
+            {
+                assert!(!logs.contains(credential), "Service logged a credential");
+            }
         }
-    };
-    let ready = tokio::select! {
-        ready = tokio::time::timeout(Duration::from_secs(15), wait_ready) => ready,
-        result = &mut output => anyhow::bail!("Service exited before readiness with {}", result?.status),
-    };
-    let status = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()
-        .await?;
-    assert!(status.success(), "Could not send SIGTERM");
-    let output = tokio::time::timeout(Duration::from_secs(5), output).await??;
-    assert!(
-        output.status.success(),
-        "Service exited with {}",
-        output.status
-    );
-    for logs in [&output.stdout, &output.stderr] {
-        let logs = String::from_utf8_lossy(logs);
-        for credential in [DATABASE_PASSWORD, ADMIN_PASSWORD] {
-            assert!(!logs.contains(credential), "Service logged a credential");
-        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.lines().any(|line| {
+                serde_json::from_str::<Value>(line).is_ok_and(|event| {
+                    event["fields"]["event.name"] == "health.ready.failed"
+                        && event["fields"]["error.message"]
+                            .as_str()
+                            .is_some_and(|message| !message.is_empty())
+                })
+            }),
+            "Missing readiness failure event"
+        );
+        return Ok(());
     }
-    assert_eq!(ready??, health("ok", Some("ok")));
-    Ok(())
+    anyhow::bail!("Could not find a port for the service after three attempts")
+}
+
+#[cfg(unix)]
+async fn wait_for_readiness(client: &Client, root: &str) -> Result<Value> {
+    let address = format!("{root}{READY}");
+    loop {
+        if let Ok(response) = client.get(&address).send().await
+            && response.status() == StatusCode::OK
+        {
+            return json_response(response, StatusCode::OK, "Health").await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(unix)]
+async fn exercise_service(
+    client: &Client,
+    root: &str,
+    database: &TestDatabase,
+) -> Result<[String; 2]> {
+    use common::{BOTS, MCP, TOKENS, mcp_client, string};
+    use rmcp::model::CallToolRequestParams;
+
+    let response = client
+        .post(format!("{root}{TOKENS}"))
+        .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}))
+        .send()
+        .await?;
+    let login = json_response(response, StatusCode::CREATED, "AdminToken").await?;
+    let admin_token = string(&login, "token")?;
+    let response = client
+        .post(format!("{root}{BOTS}"))
+        .bearer_auth(admin_token)
+        .json(&json!({"display_name": "Nina"}))
+        .send()
+        .await?;
+    let registration = json_response(response, StatusCode::CREATED, "BotKeyResponse").await?;
+    let api_key = string(&registration, "api_key")?;
+
+    let mcp = mcp_client(client.clone(), format!("{root}{MCP}"), api_key).await?;
+    let caller = mcp.call_tool(CallToolRequestParams::new("whoami")).await?;
+    assert_eq!(caller.is_error, Some(false));
+    let bot = caller.structured_content.context("Missing whoami result")?;
+    validate("Bot", &bot)?;
+    assert_eq!(bot["id"], registration["bot"]["id"]);
+    mcp.cancel().await?;
+
+    database.stop().await?;
+    let response = client.get(format!("{root}{READY}")).send().await?;
+    assert_eq!(
+        json_response(response, StatusCode::SERVICE_UNAVAILABLE, "Health").await?,
+        health("unavailable", Some("unavailable"))
+    );
+    Ok([admin_token.to_owned(), api_key.to_owned()])
 }
 
 #[tokio::test]
@@ -232,8 +335,9 @@ async fn migrate_applies_pending_migrations_and_exits() -> Result<()> {
         .arg("migrate")
         .envs([
             ("DATABASE_URL", database.url.as_str()),
-            ("ADMIN_USERNAME", "operator"),
+            ("ADMIN_USERNAME", ADMIN_USERNAME),
             ("ADMIN_PASSWORD", ADMIN_PASSWORD),
+            ("ADMIN_TOKEN_SECRET", ADMIN_TOKEN_SECRET),
         ])
         .output()
         .await?;

@@ -9,14 +9,25 @@ repository.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "matched-path", "tokio"] }
+base64.workspace = true
+chrono = { workspace = true, features = ["now"] }
+hmac.workspace = true
 http-body-util.workspace = true
+pigeonhole-domain.workspace = true
+pigeonhole-entity.workspace = true
+rand = { workspace = true, features = ["sys_rng"] }
 sea-orm.workspace = true
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["request-id", "trace"] }
 tracing.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 
 [lints]
 workspace = true

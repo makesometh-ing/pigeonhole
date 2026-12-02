@@ -16,6 +16,7 @@ anyhow.workspace = true
 axum = { workspace = true, features = ["http1", "tokio"] }
 mimalloc.workspace = true
 pigeonhole-api.workspace = true
+pigeonhole-mcp.workspace = true
 pigeonhole-migration.workspace = true
 reqwest.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-postgres", "runtime-tokio-rustls"] }
@@ -25,10 +26,17 @@ tracing = { workspace = true, features = ["std"] }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json", "std"] }
 
 [dev-dependencies]
+base64.workspace = true
+chrono = { workspace = true, features = ["now"] }
 futures-util.workspace = true
+hmac.workspace = true
 jsonschema.workspace = true
+pigeonhole-domain.workspace = true
+pigeonhole-entity.workspace = true
 reqwest = { workspace = true, features = ["json", "stream"] }
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 serde_json.workspace = true
+sha2.workspace = true
 testcontainers = { workspace = true, features = ["ring"] }
 testcontainers-modules = { workspace = true, features = ["postgres"] }
 tokio = { workspace = true, features = ["process"] }

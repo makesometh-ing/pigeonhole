@@ -6,9 +6,18 @@ use pigeonhole_api::AppState;
 /// Builds the HTTP router for the service.
 ///
 /// ```
-/// let state = pigeonhole_api::AppState::new(sea_orm::DatabaseConnection::default());
+/// let db = sea_orm::DatabaseConnection::default();
+/// let operator = pigeonhole_api::operator::Operator::new("operator", "example password", &[0; 32]);
+/// let state = pigeonhole_api::AppState::new(db, operator);
 /// let app = pigeonhole_server::app(state);
 /// ```
 pub fn app(state: AppState) -> Router {
-    pigeonhole_api::with_http_middleware(pigeonhole_api::health_router(state))
+    let public = pigeonhole_api::public_router(state.clone());
+    let rest = pigeonhole_api::with_http_middleware(public.clone());
+    let mcp = pigeonhole_api::with_bot_auth(state.clone(), pigeonhole_mcp::router(rest));
+    let routes = public
+        .merge(pigeonhole_api::admin_router(state.clone()))
+        .merge(pigeonhole_api::health_router(state))
+        .merge(mcp);
+    pigeonhole_api::with_http_middleware(routes)
 }

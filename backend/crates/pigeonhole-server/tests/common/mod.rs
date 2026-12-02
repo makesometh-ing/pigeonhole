@@ -4,8 +4,14 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use pigeonhole_api::{AppState, operator::Operator};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use rmcp::ServiceExt as _;
+use rmcp::model::ClientConfig;
+use rmcp::service::{RoleClient, RunningService};
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use serde_json::{Value, json};
 use testcontainers::runners::AsyncRunner;
@@ -16,6 +22,13 @@ use tokio::task::JoinHandle;
 
 const SCHEMA: &str = include_str!("../../../../schema/pigeonhole.v1.schema.json");
 pub(crate) const DATABASE_PASSWORD: &str = "fixture-postgres-password";
+pub(crate) const ADMIN_USERNAME: &str = "operator";
+pub(crate) const ADMIN_PASSWORD: &str = "éééééééééééééééé";
+pub(crate) const ADMIN_TOKEN_SECRET: &str = "test fixture seed for admin token signatures";
+pub(crate) const TOKENS: &str = "/api/v1/admin/tokens";
+pub(crate) const BOTS: &str = "/api/v1/admin/bots";
+pub(crate) const ME: &str = "/api/v1/public/me";
+pub(crate) const MCP: &str = "/api/mcp";
 
 pub(crate) struct TestDatabase {
     container: ContainerAsync<Postgres>,
@@ -37,7 +50,10 @@ impl TestDatabase {
 
     pub(crate) async fn connect(&self) -> Result<DatabaseConnection> {
         let mut options = ConnectOptions::new(self.url.clone());
-        options.max_connections(2).sqlx_logging(false);
+        options
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(2))
+            .sqlx_logging(false);
         Ok(Database::connect(options).await?)
     }
 
@@ -58,7 +74,12 @@ impl TestService {
         let database = TestDatabase::start().await?;
         let db = database.connect().await?;
         pigeonhole_migration::migrate(&db).await?;
-        let router = pigeonhole_server::app(pigeonhole_api::AppState::new(db));
+        let operator = Operator::new(
+            ADMIN_USERNAME,
+            ADMIN_PASSWORD,
+            ADMIN_TOKEN_SECRET.as_bytes(),
+        );
+        let router = pigeonhole_server::app(AppState::new(db, operator));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let client = Client::builder()
@@ -76,8 +97,36 @@ impl TestService {
     }
 
     pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> RequestBuilder {
-        self.client
-            .request(method, format!("http://127.0.0.1:{}{path}", self.port))
+        self.client.request(method, self.url(path))
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    pub(crate) fn login_request(&self) -> RequestBuilder {
+        self.request(reqwest::Method::POST, TOKENS)
+            .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}))
+    }
+
+    pub(crate) async fn login(&self) -> Result<String> {
+        let response = self.login_request().send().await?;
+        let body = json_response(response, StatusCode::CREATED, "AdminToken").await?;
+        Ok(string(&body, "token")?.to_owned())
+    }
+
+    pub(crate) async fn register_bot(&self, token: &str, body: &Value) -> Result<Value> {
+        let response = self
+            .request(reqwest::Method::POST, BOTS)
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await?;
+        json_response(response, StatusCode::CREATED, "BotKeyResponse").await
+    }
+
+    pub(crate) async fn mcp(&self, key: &str) -> Result<RunningService<RoleClient, ClientConfig>> {
+        mcp_client(self.client.clone(), self.url(MCP), key).await
     }
 }
 
@@ -105,7 +154,23 @@ pub(crate) async fn json_response(
     Ok(body)
 }
 
-fn validate(definition: &str, body: &Value) -> Result<()> {
+pub(crate) async fn mcp_client(
+    client: Client,
+    url: String,
+    key: &str,
+) -> Result<RunningService<RoleClient, ClientConfig>> {
+    let config = StreamableHttpClientTransportConfig::with_uri(url).auth_header(key);
+    let transport = StreamableHttpClientTransport::with_client(client, config);
+    Ok(ClientConfig::default().serve(transport).await?)
+}
+
+pub(crate) fn string<'a>(body: &'a Value, field: &str) -> Result<&'a str> {
+    body[field]
+        .as_str()
+        .with_context(|| format!("Missing {field}"))
+}
+
+pub(crate) fn validate(definition: &str, body: &Value) -> Result<()> {
     let schema: Value = serde_json::from_str(SCHEMA)?;
     let id = schema["$id"].as_str().context("Schema has no id")?;
     let reference = json!({"$ref": format!("{id}#/$defs/{definition}")});

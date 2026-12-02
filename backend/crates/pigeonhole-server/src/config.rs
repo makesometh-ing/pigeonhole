@@ -5,6 +5,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use pigeonhole_api::operator::Operator;
 use sea_orm::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
@@ -15,6 +16,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 // See spec section 12.1.
 const MIN_PASSWORD_CODE_POINTS: usize = 16;
+const MIN_TOKEN_SECRET_BYTES: usize = 32;
 
 // See spec section 15.3.
 const DEFAULT_MAX_CONNECTIONS: &str = "10";
@@ -26,6 +28,7 @@ const DEFAULT_TRUSTED_PROXY_HOPS: &str = "1";
 pub(crate) struct Config {
     pub(crate) database: ConnectOptions,
     pub(crate) port: u16,
+    pub(crate) operator: Operator,
     _rate_limit_per_minute: NonZeroU32,
     _rate_limit_burst: NonZeroU32,
     _trusted_proxy_hops: u32,
@@ -50,6 +53,11 @@ impl Config {
             password.chars().count() >= MIN_PASSWORD_CODE_POINTS,
             "ADMIN_PASSWORD must contain at least {MIN_PASSWORD_CODE_POINTS} Unicode code points"
         );
+        let secret = required("ADMIN_TOKEN_SECRET")?;
+        ensure!(
+            secret.len() >= MIN_TOKEN_SECRET_BYTES,
+            "ADMIN_TOKEN_SECRET must contain at least {MIN_TOKEN_SECRET_BYTES} bytes"
+        );
 
         let max_connections = positive_integer("DB_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS)?;
         let mut database = ConnectOptions::new(url);
@@ -63,6 +71,7 @@ impl Config {
         Ok(Self {
             database,
             port: port()?,
+            operator: Operator::new(&username, &password, secret.as_bytes()),
             _rate_limit_per_minute: positive_integer(
                 "RATE_LIMIT_PER_MINUTE",
                 DEFAULT_RATE_LIMIT_PER_MINUTE,

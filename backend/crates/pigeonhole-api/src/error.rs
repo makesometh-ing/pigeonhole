@@ -1,18 +1,25 @@
 //! JSON error responses for the HTTP routes.
 
 use std::backtrace::Backtrace as ErrorTrace;
+use std::borrow::Cow;
+use std::error::Error as _;
+use std::fmt::Display;
 
+use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
+use tower_http::request_id::RequestId;
+use tracing::error;
 
 #[derive(Debug, Error)]
 #[error("{message}")]
 pub(crate) struct ApiError {
     status: StatusCode,
     code: &'static str,
-    message: &'static str,
+    message: Cow<'static, str>,
+    details: Option<Vec<FieldError>>,
     _trace: ErrorTrace,
 }
 
@@ -24,8 +31,14 @@ struct ErrorBody {
 #[derive(Serialize)]
 struct ErrorFields {
     code: &'static str,
-    message: &'static str,
-    details: (),
+    message: Cow<'static, str>,
+    details: Option<Vec<FieldError>>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FieldError {
+    pub(crate) field: String,
+    pub(crate) problem: Cow<'static, str>,
 }
 
 impl ApiError {
@@ -39,6 +52,38 @@ impl ApiError {
 
     pub(crate) fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Route not found.")
+    }
+
+    pub(crate) fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Credentials are missing or invalid.",
+        )
+    }
+
+    pub(crate) fn validation(details: Vec<FieldError>) -> Self {
+        let mut error = Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "Request fields are invalid.",
+        );
+        error.details = Some(details);
+        error
+    }
+
+    pub(crate) fn internal(request_id: &RequestId, error: impl Display) -> Self {
+        let id = request_id.header_value().to_str().unwrap_or("unknown");
+        error!(name: "http.request.internal", {
+            event.name = "http.request.internal",
+            error.message = %error,
+            request.id = id,
+        }, "Request failed.");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("Internal server error. Request id: {id}."),
+        )
     }
 
     pub(crate) fn method_not_allowed() -> Self {
@@ -57,27 +102,68 @@ impl ApiError {
         )
     }
 
-    fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<Cow<'static, str>>) -> Self {
         Self {
             status,
             code,
-            message,
+            message: message.into(),
+            details: None,
             _trace: ErrorTrace::capture(),
         }
     }
 }
 
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        let JsonRejection::JsonDataError(error) = rejection else {
+            return Self::bad_body();
+        };
+        let field = std::iter::successors(error.source(), |&source| source.source())
+            .find_map(|source| {
+                source.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>()
+            })
+            .map_or_else(|| "body".to_owned(), json_field);
+        Self::validation(vec![FieldError {
+            field,
+            problem: "Does not match the request schema.".into(),
+        }])
+    }
+}
+
+fn json_field(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
+    let path = error.path();
+    // Serde reports a missing field on its containing object.
+    let message = error.inner().to_string();
+    let missing = message
+        .strip_prefix("missing field `")
+        .and_then(|message| message.split_once('`'))
+        .map(|(field, _)| field);
+    match (path.iter().next(), missing) {
+        (None, Some(field)) => field.to_owned(),
+        (Some(_), Some(field)) => format!("{path}.{field}"),
+        (None, None) => "body".to_owned(),
+        (Some(_), None) => path.to_string(),
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        super::json(
+        let mut response = super::json(
             self.status,
             ErrorBody {
                 error: ErrorFields {
                     code: self.code,
                     message: self.message,
-                    details: (),
+                    details: self.details,
                 },
             },
-        )
+        );
+        if self.status == StatusCode::UNAUTHORIZED {
+            response.headers_mut().insert(
+                axum::http::header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer"),
+            );
+        }
+        response
     }
 }

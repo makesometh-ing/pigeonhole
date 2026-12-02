@@ -569,6 +569,9 @@ Bots use pigeonhole through MCP. The pigeonhole MCP server exposes each bot oper
 - Transport: MCP Streamable HTTP, implemented with `rmcp` (the official Rust MCP SDK) and its `StreamableHttpService`, mounted on the axum router with `route_service("/api/mcp", ...)`.
 - Mode: stateless. Configuration: `with_legacy_session_mode(false)` and `with_json_response(true)`. Each tool call is an independent HTTP request with a JSON response, which matches short polling.
 - The server `instructions` field contains the poll cycle from section 7, so the connecting model gets the workflow from the server.
+- `serverInfo` contains the name `pigeonhole` and the service version.
+- The server accepts any `Host` header value. After authentication, it rejects a request that has an `Origin` header with `403`.
+- The MCP transport returns `405` for `GET /api/mcp`. Both transport errors have plain-text bodies.
 
 ### 10.2 Authentication and identity pass-through
 
@@ -578,12 +581,17 @@ Bots use pigeonhole through MCP. The pigeonhole MCP server exposes each bot oper
 4. The tool handler builds the REST request: method, `/api/v1/public/...` path, query, and JSON body. It copies the caller's `Authorization` header onto the request unchanged. It dispatches the request in-process to the axum `Router` that serves `/api/v1/public`, with `tower::ServiceExt::oneshot`.
 5. The REST API authenticates the key, applies permissions and rate limits, and returns its normal response. The MCP server uses only the key it received, so it always acts as the caller.
 
+The middleware on `/api/mcp` authenticates the key. The REST API counts each REST request a tool makes once against the rate limit for that key.
+
+The tool handler percent-encodes each REST path segment and encodes query values separately.
+
 All permission checks therefore run in the REST API, and MCP and REST give the same result for the same key.
 
 ### 10.3 Results and errors
 
 - A successful tool call returns the REST response body as `structuredContent` and the same JSON serialised as a `text` content block. Each tool declares an `outputSchema` taken from section 11. For a REST response `204` with no body, the tool returns `Ack` (`{"ok": true}`).
 - After a REST error, the tool result has `isError: true` and one `text` content block with the REST error object (`{"error": {...}}`) serialised as JSON. The model reads the code and message from it.
+- An empty path segment, `.` or `..` yields an `isError` result with the `validation_failed` error object from section 9.3.
 - List tools take `limit` and `cursor` arguments and return `next_cursor`.
 
 ### 10.4 Tools
@@ -1073,7 +1081,7 @@ Through the admin API, the operator manages bots and connections, reads every ch
 ### 12.1 Routing and auth
 
 - Base path `/api/v1/admin`, a separate axum router from `/api/v1/public`.
-- The admin username and password come from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The username must contain a non-whitespace character. The password must contain at least 16 Unicode code points. The service refuses to start if either value is missing or invalid. Starting with I-0002, the service also requires at least 32 bytes in `ADMIN_TOKEN_SECRET`.
+- The admin username and password come from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The username must contain a non-whitespace character. The password must contain at least 16 Unicode code points. `ADMIN_TOKEN_SECRET` must contain at least 32 bytes. The service refuses to start if any of these values is missing or invalid.
 - The operator logs in with `POST /api/v1/admin/tokens` and an `AdminLoginRequest` that holds the admin username and password. The server compares both in constant time (`subtle` crate). On a match, it returns `201` with an `AdminToken`. On a mismatch, it returns `401 unauthorized`.
 - The operator sends the admin token as `Authorization: Bearer <admin token>` on every other admin API request. An admin token is valid for 12 hours. After that, the server returns `401 unauthorized`, and the operator logs in again.
 - Admin token format: `pha_`, the expiry time as decimal Unix seconds in base64url without padding, a `.`, and the HMAC-SHA256 of the text before the `.` in base64url without padding. The HMAC key is `ADMIN_TOKEN_SECRET`. The `expires_at` of an `AdminToken` is the same expiry time.
@@ -1249,13 +1257,13 @@ Routing:
 | `DATABASE_URL` | api | yes | | Postgres connection string |
 | `ADMIN_USERNAME` | api | yes | | Operator username |
 | `ADMIN_PASSWORD` | api | yes | | Operator password, 16+ characters |
-| `ADMIN_TOKEN_SECRET` | api | from I-0002 | | 32+ bytes, the HMAC key for admin tokens (section 12.1) |
+| `ADMIN_TOKEN_SECRET` | api | yes | | 32+ bytes, the HMAC key for admin tokens (section 12.1) |
 | `PORT` | api | no | `8080` | Listen port from 1 to 65535. Keep `8080` in the Compose deployment because the Caddy upstream is `api:8080`. |
 | `LOG_LEVEL` | api | no | `info` | `tracing` filter |
-| `RATE_LIMIT_PER_MINUTE` | api | no | `60` | Per-key limit |
-| `RATE_LIMIT_BURST` | api | no | `20` | Per-key burst |
+| `RATE_LIMIT_PER_MINUTE` | api | no | `60` | Per-key limit, a positive 32-bit unsigned integer |
+| `RATE_LIMIT_BURST` | api | no | `20` | Per-key burst, a positive 32-bit unsigned integer |
 | `DB_MAX_CONNECTIONS` | api | no | `10` | Pool size, a positive 32-bit unsigned integer |
-| `TRUSTED_PROXY_HOPS` | api | no | `1` | `X-Forwarded-For` hops used for the client IP: `1` in phase 1 (Coolify proxy), `2` in phase 2 (Coolify proxy and Caddy) |
+| `TRUSTED_PROXY_HOPS` | api | no | `1` | Number of `X-Forwarded-For` hops used for the client IP, a 32-bit unsigned integer. Use `1` in phase 1 (Coolify proxy) and `2` in phase 2 (Coolify proxy and Caddy). |
 
 The `serve` and `migrate` subcommands read the variables in this table. The `healthcheck` subcommand reads `PORT` and `LOG_LEVEL`.
 

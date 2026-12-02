@@ -1,29 +1,38 @@
 //! HTTP routes and middleware for pigeonhole.
 //!
-//! [`health_router`] builds the liveness and readiness routes.
+//! The REST API, admin API, and health endpoints are built as separate routers.
 
+mod admin;
+mod auth;
+mod body;
+mod bot;
 mod error;
 mod health;
 mod middleware;
+pub mod operator;
 
 use axum::Router;
 use axum::http::{StatusCode, header};
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
 
-/// Holds the Postgres connection pool used by the HTTP routes.
+use crate::operator::Operator;
+
+/// Holds the Postgres connection pool and operator credentials for the HTTP routes.
 #[derive(Clone, Debug)]
 pub struct AppState {
     db: DatabaseConnection,
+    operator: Operator,
 }
 
 impl AppState {
     /// Creates the state for the HTTP routes.
     #[must_use]
-    pub const fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub const fn new(db: DatabaseConnection, operator: Operator) -> Self {
+        Self { db, operator }
     }
 }
 
@@ -33,13 +42,35 @@ impl AppState {
 ///
 /// ```
 /// let db = sea_orm::DatabaseConnection::default();
-/// let app = pigeonhole_api::health_router(pigeonhole_api::AppState::new(db));
+/// let operator = pigeonhole_api::operator::Operator::new("operator", "example password", &[0; 32]);
+/// let app = pigeonhole_api::health_router(pigeonhole_api::AppState::new(db, operator));
 /// ```
 pub fn health_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health::live))
         .route("/api/health/ready", get(health::ready))
         .with_state(state)
+}
+
+/// Builds the REST API routes with Bearer authentication.
+pub fn public_router(state: AppState) -> Router {
+    let routes = Router::new().route("/me", get(bot::me));
+    Router::new().nest("/api/v1/public", with_bot_auth(state, routes))
+}
+
+/// Builds the admin API routes and protects bot registration with admin token authentication.
+pub fn admin_router(state: AppState) -> Router {
+    let routes = Router::new()
+        .route("/bots", post(admin::register_bot))
+        .route_layer(from_fn_with_state(state.clone(), auth::operator))
+        .route("/tokens", post(admin::login))
+        .with_state(state);
+    Router::new().nest("/api/v1/admin", routes)
+}
+
+/// Applies API key authentication to the routes in a router.
+pub fn with_bot_auth(state: AppState, routes: Router) -> Router {
+    routes.route_layer(from_fn_with_state(state, auth::bot))
 }
 
 /// Applies request ids, request logging, body limits, and JSON fallbacks.

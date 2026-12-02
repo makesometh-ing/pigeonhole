@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{MatchedPath, Request};
-use axum::http::HeaderName;
+use axum::http::{HeaderName, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use http_body_util::LengthLimitError;
@@ -26,6 +26,9 @@ pub(crate) fn apply(router: Router) -> Router {
         ServiceBuilder::new()
             .map_request(|mut request: Request| {
                 request.headers_mut().remove(REQUEST_ID);
+                if let Some(value) = request.headers_mut().get_mut(header::AUTHORIZATION) {
+                    value.set_sensitive(true);
+                }
                 request
             })
             .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
@@ -63,11 +66,12 @@ pub(crate) fn apply(router: Router) -> Router {
 }
 
 async fn limit_body(request: Request, next: Next) -> Result<Response, ApiError> {
+    let max_content_length = u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX);
     if request
         .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-        .is_some_and(|length| length > MAX_BODY_BYTES)
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|length| length > max_content_length)
     {
         return Err(ApiError::payload_too_large());
     }

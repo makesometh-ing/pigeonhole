@@ -47,7 +47,10 @@ pub(crate) async fn ready(State(state): State<AppState>) -> Response {
         Err(_) => Some("timeout".to_owned()),
     };
     let (http_status, status) = if let Some(message) = failure {
-        warn!(name: "health.ready.failed", { error.message = %message }, "Readiness check failed.");
+        warn!(name: "health.ready.failed", {
+            event.name = "health.ready.failed",
+            error.message = %message,
+        }, "Readiness check failed.");
         (StatusCode::SERVICE_UNAVAILABLE, Status::Unavailable)
     } else {
         (StatusCode::OK, Status::Ok)

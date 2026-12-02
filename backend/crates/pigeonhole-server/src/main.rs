@@ -85,10 +85,13 @@ async fn run(filter: Result<EnvFilter>) -> Result<()> {
             { server.port = config.port },
             "Service is listening."
         );
-        axum::serve(listener, pigeonhole_server::app(AppState::new(db)))
-            .with_graceful_shutdown(shutdown())
-            .await
-            .context("Could not serve HTTP")?;
+        axum::serve(
+            listener,
+            pigeonhole_server::app(AppState::new(db, config.operator)),
+        )
+        .with_graceful_shutdown(shutdown())
+        .await
+        .context("Could not serve HTTP")?;
     }
     Ok(())
 }

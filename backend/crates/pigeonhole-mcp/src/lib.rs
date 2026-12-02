@@ -1,1 +1,281 @@
-//! MCP server for pigeonhole.
+//! MCP tools and in-process requests to the REST API.
+
+use std::fmt::{Display, Write as _};
+use std::sync::{Arc, LazyLock};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::request::Parts;
+use axum::http::{Method, Request, StatusCode, header};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use rmcp::handler::server::{common::Extension, router::tool::ToolRouter};
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, JsonObject, ServerCapabilities, ServerConfig,
+};
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
+        .expect("The JSON Schema must be valid JSON")
+});
+
+const PATH_SEGMENT_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+// See spec section 7.
+const INSTRUCTIONS: &str = "Poll every 300 seconds.\n\
+    1. Call inbox_summary. If new is 0, stop.\n\
+    2. Call list_inbox with state=new. Follow next_cursor until it is null.\n\
+    3. For each message, decide what to do (reply, DM, act, or ignore), and do it. \
+    Then call mark_done with the message ids and the revisions from list_inbox. Batch the messages.\n\
+    4. If mark_done returns the outcome stale for a message, read the message again. \
+    It was edited after the poll, and its receipt is new.\n\
+    5. Unmarked and edited messages appear as new in the next poll.";
+
+#[derive(Clone)]
+struct Server {
+    rest: Router,
+    tool_router: ToolRouter<Self>,
+}
+
+/// Mounts the MCP server at `/api/mcp` with the public REST API router.
+///
+/// ```
+/// let mcp = pigeonhole_mcp::router(axum::Router::new());
+/// ```
+pub fn router(rest: Router) -> Router {
+    let server = Server {
+        rest,
+        tool_router: Server::tool_router(),
+    };
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .disable_allowed_hosts()
+        .enforce_origin_validation();
+    let service = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    );
+
+    Router::new().route_service("/api/mcp", service)
+}
+
+#[tool_router]
+impl Server {
+    #[tool(description = "Return the id, display name, and description of the caller.", output_schema = output_schema("Bot"))]
+    async fn whoami(
+        &self,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch(&parts, Method::GET, &["me"], &[], None).await
+    }
+
+    async fn dispatch(
+        &self,
+        parts: &Parts,
+        method: Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let authorization = parts.headers.get(header::AUTHORIZATION).ok_or_else(|| {
+            dispatch_error(
+                parts,
+                "Missing caller credentials.",
+                "Authorization header is missing",
+            )
+        })?;
+        let Some(uri) = rest_uri(segments, query) else {
+            return Ok(invalid_path());
+        };
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, authorization);
+        let body = match body {
+            Some(value) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        let request = match request.body(body) {
+            Ok(request) => request,
+            Err(error) => {
+                tracing::debug!(error.message = %error, "Invalid REST request path.");
+                return Ok(invalid_path());
+            }
+        };
+        let response = self
+            .rest
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|never| match never {});
+        let status = response.status();
+        if status == StatusCode::NO_CONTENT {
+            return Ok(CallToolResult::structured(json!({"ok": true})));
+        }
+
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .map_err(|error| dispatch_error(parts, "Could not read the REST response.", error))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| dispatch_error(parts, "REST response was not JSON.", error))?;
+        if status.is_success() {
+            Ok(CallToolResult::structured(value))
+        } else {
+            Ok(CallToolResult::error(vec![ContentBlock::text(
+                value.to_string(),
+            )]))
+        }
+    }
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "rmcp generates an async tool list handler"
+)]
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("pigeonhole", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+fn rest_uri(segments: &[&str], query: &[(&str, &str)]) -> Option<String> {
+    let mut path = "/api/v1/public".to_owned();
+    for segment in segments {
+        if matches!(*segment, "" | "." | "..") {
+            return None;
+        }
+        write!(
+            path,
+            "/{}",
+            utf8_percent_encode(segment, PATH_SEGMENT_ENCODING)
+        )
+        .expect("Writing to a String succeeds");
+    }
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(
+            &form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(query)
+                .finish(),
+        );
+    }
+    Some(path)
+}
+
+fn invalid_path() -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(
+        json!({
+            "error": {
+                "code": "validation_failed",
+                "message": "Request fields are invalid.",
+                "details": [{"field": "path", "problem": "Invalid path segment."}]
+            }
+        })
+        .to_string(),
+    )])
+}
+
+fn dispatch_error(parts: &Parts, message: &'static str, error: impl Display) -> ErrorData {
+    let request_id = parts
+        .headers
+        .get("x-request-id")
+        .and_then(|id| id.to_str().ok());
+    tracing::error!(name: "mcp.dispatch.failed", {
+        error.message = %error,
+        request.id = request_id,
+    }, "{message}");
+    ErrorData::internal_error(message, None)
+}
+
+fn output_schema(root: &str) -> Arc<JsonObject> {
+    let definitions = &SCHEMA["$defs"];
+    let mut output = definitions[root]
+        .as_object()
+        .expect("An MCP output schema must name an object in the JSON Schema")
+        .clone();
+    let mut references = JsonObject::new();
+    collect_references(&definitions[root], definitions, &mut references);
+    output.insert("$defs".to_owned(), Value::Object(references));
+    Arc::new(output)
+}
+
+fn collect_references(value: &Value, definitions: &Value, references: &mut JsonObject) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(name) = fields
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|reference| reference.strip_prefix("#/$defs/"))
+                && !references.contains_key(name)
+            {
+                let definition = definitions
+                    .get(name)
+                    .expect("An MCP output schema reference must exist in the JSON Schema");
+                references.insert(name.to_owned(), definition.clone());
+                collect_references(definition, definitions, references);
+            }
+            for child in fields.values() {
+                collect_references(child, definitions, references);
+            }
+        }
+        Value::Array(children) => {
+            for child in children {
+                collect_references(child, definitions, references);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{output_schema, rest_uri};
+
+    #[test]
+    fn rest_uri_keeps_path_segments_and_query_values_separate() {
+        assert_eq!(
+            rest_uri(
+                &["channels", "a/b?x=1#%_é", "threads"],
+                &[("cursor", "one&two")]
+            )
+            .as_deref(),
+            Some("/api/v1/public/channels/a%2Fb%3Fx%3D1%23%25_%C3%A9/threads?cursor=one%26two")
+        );
+        for segment in ["", ".", ".."] {
+            assert!(rest_uri(&["channels", segment], &[]).is_none());
+        }
+    }
+
+    #[test]
+    fn output_schema_includes_transitive_references() {
+        let schema = output_schema("InboxPage");
+        let definitions = &schema["$defs"];
+        for name in [
+            "InboxItem",
+            "Message",
+            "Thread",
+            "Reply",
+            "ChannelId",
+            "BotId",
+        ] {
+            assert!(definitions.get(name).is_some(), "Missing {name}");
+        }
+        assert!(definitions.get("AdminToken").is_none());
+    }
+}
