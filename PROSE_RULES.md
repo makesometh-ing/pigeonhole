@@ -22,7 +22,7 @@ Code follows [CODING_RULES.md](CODING_RULES.md). Text between `BEGIN VERBATIM` a
    - Not: "A channel carries its audience."
 5. **Specific facts.** State what the system does and how, with parameters, limits, and numbers. "Request bodies are capped at 64 KiB" is a fact. "Requests are kept small" is not.
 6. **No hype or marketing language.** Words such as "seamless", "powerful", "robust", "blazing fast", "best-in-class", "simply", and "just" are filler. Replace them with the fact they stand for, or delete them.
-7. **No unasked-for value judgements.** Words such as "clean", "elegant", "nice", "good", and "unfortunately" give an opinion the reader did not ask for. State the fact instead. Where a decision is recorded (an ADR, or a comparison in the spec), give the facts behind it.
+7. **No unasked-for value judgements.** Words such as "clean", "elegant", "nice", "good", and "unfortunately" give an opinion the reader did not ask for. State the fact instead. Where a decision is recorded, state the decision and the facts behind it.
 8. **Say what a thing does.** Describe a component by what it does, not by what it does not do. "X does no Y" phrasing and negation lists ("no X, no Y, no Z") are banned.
    - Write: "All permission checks run in the REST API."
    - Not: "The MCP server holds no permission logic."
@@ -64,5 +64,6 @@ To fix a banned sentence, delete it, or replace it with the fact the reader need
 
 ## Rules for `docs/spec.md`
 
+- Record decisions. Leave comparisons with other options out of the spec. A comparison of options belongs only in a proposal sent to someone for a choice.
 - Refer to people by role: **operator** or **project owner**. Keep personal names, specific bot instances, and counts of bots out of the spec.
 - State the deployment target once, in spec section 15. Keep deployment incidentals, such as where secrets are stored or which host runs the service, out of feature descriptions.

@@ -3961,9 +3961,9 @@ How to apply them:
 | Linting | ESLint 10 with a flat config, with type information (typed linting) | `@eslint/js` `recommended`; `typescript-eslint` `strictTypeChecked` (source 5) and `stylisticTypeChecked` (source 6); `eslint-plugin-solid` `v2-strict` (source 8); `@eslint-community/eslint-plugin-eslint-comments` `recommended` with `require-description`; `eslint-config-prettier` last. |
 | Formatting | Prettier | Prettier defaults. `.prettierrc.json` contains `{}`. |
 
-Reasons for these choices:
+Facts behind this configuration:
 
-- `strict-type-checked` is the strictest typescript-eslint configuration for production use. It contains all of `recommended`, `recommended-type-checked`, and `strict` (source 4). The `all` configuration is excluded, because its publisher recommends against it: many of its rules conflict with each other.
+- `strict-type-checked` is the strictest typescript-eslint configuration for production use. It contains all of `recommended`, `recommended-type-checked`, and `strict` (source 4).
 - `stylistic-type-checked` contains all of `stylistic`, plus the stylistic rules that need type information (source 4).
 - `v2-strict` is the strictest `eslint-plugin-solid` configuration for Solid 2.0. It contains everything in `v2` plus the plugin's strongest opinions (source 7). The admin UI uses `solid-js` 2.0.x.
 - `@tsconfig/strictest` is the strictest base `tsconfig.json` published in the `tsconfig/bases` repository (source 9).

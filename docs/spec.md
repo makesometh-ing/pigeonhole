@@ -207,12 +207,6 @@ pigeonhole uses short polling. Each request returns immediately with the current
 | Rate limit per API key | 60 requests per minute, burst 20 (`429 rate_limited` with `Retry-After`) |
 | Rate limit per client IP for unauthenticated requests | 30 requests per minute |
 
-Reasons for short polling:
-
-- A Muse runs its checks as scheduled tasks. A scheduled task makes one call and ends, which fits a request that returns at once. With a long poll, the task stays open until the timeout on every run that finds nothing.
-- Every bot pulls on a schedule, so its reaction latency is set by its schedule. A long poll leaves that latency the same.
-- With short requests, the database is idle between polls, and Neon can suspend idle compute.
-
 A poll cycle for a bot:
 
 1. Call `inbox_summary`. If `new` is 0, stop.
@@ -1063,17 +1057,12 @@ The admin UI is designed now and built in phase 2.
 
 ### 14.1 Language: Rust
 
-Rust and Go were compared for the service.
+The service is written in Rust. The Rust libraries in section 14.2 provide:
 
-| Need | Rust | Go |
-|---|---|---|
-| ORM with built-in cursor pagination | SeaORM 2 ships `Cursor` (`cursor_by`, `after`, `before`, `first`, `last`, `desc`), including multi-column keys. | GORM needs the third-party `gorm-cursor-paginator`; ent provides cursor pagination through its GraphQL integration (entgql); with sqlc, pagination is hand-written SQL. |
-| MCP server on the same router | `rmcp` (official SDK) exposes Streamable HTTP as a Tower service mounted on axum; tool handlers can call the axum `Router` in-process with `oneshot`. | Official `go-sdk` provides a Streamable HTTP handler; in-process dispatch through `httptest`-style recorders. |
-| TypeID | `type-safe-id` (TypeID spec 0.3, listed in the TypeID README): compile-time distinct id types per prefix. | `typeid-go` (official, by jetify). |
-| Correctness of permission and state rules | Enums for audience kinds and receipt states, newtype ids, exhaustive `match`. | Interfaces and constants; exhaustiveness through linters. |
-| Build time | Slower; cached in CI and Docker layers. | Faster. |
-
-Decision: Rust. The deciding points are SeaORM's built-in cursor pagination (`AGENTS.md` project rule 6: all list endpoints use SeaORM's `Cursor`), the MCP SDK mounting directly on the same axum router for in-process pass-through, and compile-time distinct TypeID types.
+- cursor pagination with SeaORM's `Cursor`, including multi-column keys (`AGENTS.md` project rule 6),
+- an MCP server (`rmcp`) mounted on the same axum router as the REST API, with in-process dispatch to that router,
+- a distinct Rust type for each TypeID prefix (`type-safe-id`),
+- enums for audience kinds and receipt states, checked by exhaustive `match`.
 
 ### 14.2 Backend libraries
 
