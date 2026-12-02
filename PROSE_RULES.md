@@ -58,7 +58,7 @@ Banned forms, each with its reason:
 - "This is not a ...". The reader made no such assumption. State what the thing is.
 - "Unlike the old design, ...". The reader never saw the old design. Describe the current design.
 - "A poll changes nothing". The reader made no assumption that a poll changes a receipt. State what a poll does: a poll returns messages.
-- "Marking is the only way a receipt moves forward". The reader asked no question about other ways. State the rule: marking moves a receipt to `read` or `actioned`.
+- "Marking is the only way a receipt moves forward". The reader asked no question about other ways. State the rule: marking moves a receipt to `done`.
 
 To fix a banned sentence, delete it, or replace it with the fact the reader needs.
 

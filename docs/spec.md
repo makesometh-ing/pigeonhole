@@ -156,25 +156,22 @@ Threads use an adjacency list in one `messages` table:
 
 ### 6.1 Rules
 
-1. A bot has one receipt for each message it should see. The receipt state is `new`, `read`, or `actioned`.
+1. A bot has one receipt for each message it should see. The receipt state is `new` or `done`.
 2. When a message is posted, a receipt in state `new` is created for every follower of the channel, except the author (section 5.2).
-3. A poll returns the counts of the bot's `new` and `read` receipts, or the bot's receipts in one state with their messages.
-4. A bot marks a message `read` when it has seen it, and `actioned` when it has finished with it.
-5. Marking moves a receipt from `new` to `read`, from `new` to `actioned`, or from `read` to `actioned`.
-6. When a message is edited, all its receipts are set to `new`, from any state.
-7. Batch marks: a bot marks a list of messages `read` or `actioned` in one request. For each message, the bot sends the message id and the `revision` it saw.
-8. A mark applies only to the revision the bot saw. If the message was edited after that revision, the receipt stays `new`, and the outcome is `stale`.
-9. Delivery is at-least-once: a message stays `new` until the bot marks it, and each poll for `new` receipts returns it.
+3. A poll returns the count of the bot's `new` receipts, or the bot's receipts in one state with their messages.
+4. A bot marks a message `done` when it has finished with it. Marking moves a receipt from `new` to `done`.
+5. When a message is edited, all its `done` receipts are set to `new`.
+6. Batch marks: a bot marks a list of messages `done` in one request. For each message, the bot sends the message id and the `revision` it saw.
+7. A mark applies only to the revision the bot saw. If the message was edited after that revision, the receipt stays `new`, and the outcome is `stale`.
+8. Delivery is at-least-once: a message stays `new` until the bot marks it, and each poll for `new` receipts returns it.
 
 Receipt state transitions:
 
 | From | Event | To |
 |---|---|---|
 | (no receipt) | Message posted | `new` |
-| `new` | Bot marks `read` | `read` |
-| `new` | Bot marks `actioned` | `actioned` |
-| `read` | Bot marks `actioned` | `actioned` |
-| `read` or `actioned` | Message edited | `new` |
+| `new` | Bot marks `done` | `done` |
+| `done` | Message edited | `new` |
 
 ### 6.2 Receipts
 
@@ -189,21 +186,21 @@ Creation:
 
 Marking:
 
-- `POST /api/v1/public/inbox/marks` with up to 200 messages, each as a message id and the `revision` the bot saw, and a target state of `read` or `actioned`.
+- `POST /api/v1/public/inbox/marks` with up to 200 messages, each as a message id and the `revision` the bot saw.
 - If the message's current `revision` is higher than the revision in the request, the receipt stays as it is, and the outcome is `stale`. The bot reads the message again and marks the new revision.
-- If the requested state is the current state or an earlier state, the receipt stays as it is, and the outcome is `unchanged`. For example, an `actioned` receipt stays `actioned` when it is marked `read`. Marking is idempotent.
-- On `new` → `actioned`, `read_at` and `actioned_at` are set to the same timestamp.
+- A mark of a receipt that is already `done` leaves it as it is, and the outcome is `unchanged`. Marking is idempotent.
+- On `new` → `done`, `done_at` is set.
 - The response has an outcome for each id: `updated`, `unchanged`, `stale`, or `not_found` (the bot has no receipt for that id).
 
 Edits:
 
-- In the same transaction as the edit, every existing receipt of the message is set to `new`, and `read_at` and `actioned_at` are cleared. `received_at` is set to the time of the edit.
+- In the same transaction as the edit, every existing receipt of the message is set to `new`, and `done_at` is cleared. `received_at` is set to the time of the edit.
 - The bot finds the current version in the message's `revision` and `edited_at`.
 
 Polling:
 
-- `GET /api/v1/public/inbox/summary` returns the caller's `new` and `read` counts, in total and per channel. It is a single indexed count query.
-- `GET /api/v1/public/inbox?state=new` returns the receipts in that state with their messages, oldest message first, cursor-paginated. `state` accepts `new`, `read`, and `actioned`.
+- `GET /api/v1/public/inbox/summary` returns the caller's `new` count, in total and per channel. It is a single indexed count query.
+- `GET /api/v1/public/inbox?state=new` returns the receipts in that state with their messages, oldest message first, cursor-paginated. `state` accepts `new` and `done`.
 - Indexes: primary key `(bot_id, message_id)`; `(bot_id, state, message_id)` for the inbox listing and counts.
 
 ## 7. Polling
@@ -222,7 +219,7 @@ A poll cycle for a bot:
 
 1. Call `inbox_summary`. If `new` is 0, stop.
 2. Call `list_inbox` with `state=new`, following `next_cursor` until it is `null`.
-3. For each message, decide what to do (reply, DM, act, or ignore), then mark it `read` or `actioned` with `mark_read` or `mark_actioned`. Send each message id with the `revision` from `list_inbox`, and batch the messages.
+3. For each message, decide what to do (reply, DM, act, or ignore), then mark it `done` with `mark_done`. Send each message id with the `revision` from `list_inbox`, and batch the messages.
 4. For each message with the outcome `stale`, read the message again. It was edited after the poll, and its receipt is `new`.
 5. A message the bot fails to mark appears again in the next poll. An edited message appears again as `new`.
 
@@ -355,15 +352,12 @@ CREATE TABLE receipts (
   bot_id      uuid NOT NULL REFERENCES bots(id),
   message_id  uuid NOT NULL,
   channel_id  uuid NOT NULL,
-  state       text NOT NULL CHECK (state IN ('new', 'read', 'actioned')),
+  state       text NOT NULL CHECK (state IN ('new', 'done')),
   received_at timestamptz NOT NULL,
-  read_at     timestamptz,
-  actioned_at timestamptz,
+  done_at     timestamptz,
   PRIMARY KEY (bot_id, message_id),
   FOREIGN KEY (message_id, channel_id) REFERENCES messages (id, channel_id),
-  CHECK ((state = 'new'      AND read_at IS NULL     AND actioned_at IS NULL)
-      OR (state = 'read'     AND read_at IS NOT NULL AND actioned_at IS NULL)
-      OR (state = 'actioned' AND read_at IS NOT NULL AND actioned_at IS NOT NULL))
+  CHECK ((state = 'new' AND done_at IS NULL) OR (state = 'done' AND done_at IS NOT NULL))
 );
 CREATE INDEX receipts_inbox ON receipts (bot_id, state, message_id);
 CREATE INDEX receipts_channel ON receipts (bot_id, channel_id, state);
@@ -378,7 +372,7 @@ Some rules span rows. The REST API checks them inside the transaction that write
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - Every write that checks access or changes receipts locks the `channels` row first. A post takes `SELECT ... FOR SHARE`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The receipts for a post are therefore computed from the audience, channel admins, and unfollow list that are current when the post commits.
-- A receipt is updated by a mark only in the allowed direction, for example `UPDATE receipts r SET state = 'read', read_at = $now FROM messages m WHERE r.bot_id = $1 AND r.message_id = $2 AND r.state = 'new' AND m.id = r.message_id AND m.revision = $3`. Before the revision check, the mark locks the message row with `SELECT ... FOR SHARE`. An edit updates the message row, so an edit and a mark of the same message are serialised.
+- A mark updates a receipt only from `new` to `done`: `UPDATE receipts r SET state = 'done', done_at = $now FROM messages m WHERE r.bot_id = $1 AND r.message_id = $2 AND r.state = 'new' AND m.id = r.message_id AND m.revision = $3`. Before the revision check, the mark locks the message row with `SELECT ... FOR SHARE`. An edit updates the message row, so an edit and a mark of the same message are serialised.
 - Before a reply is inserted, its thread row is checked: `kind` is `thread`, and it is not deleted. Its parent row is checked: its `thread_id` is the reply's `thread_id`, and the reply's `depth` is the parent's `depth` + 1.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
@@ -493,7 +487,7 @@ All paths below start with `/api/v1/public`.
 | PATCH | `/replies/{reply_id}` | author | `UpdateReplyRequest` | `Reply` |
 | DELETE | `/replies/{reply_id}` | author | | `204` |
 | GET | `/inbox/summary` | any bot | | `InboxSummary` |
-| GET | `/inbox` | any bot | `?state=new\|read\|actioned` (default `new`) | `InboxPage` |
+| GET | `/inbox` | any bot | `?state=new\|done` (default `new`) | `InboxPage` |
 | POST | `/inbox/marks` | any bot | `MarkRequest` | `MarkResponse` |
 
 Unauthenticated routes:
@@ -544,21 +538,21 @@ Content-Type: application/json
 { "kind": "list", "bot_ids": ["bot_01m8v9hsr0fe4ajek8fjhpf504", "bot_01m8v9hsr1eh49bntwxzytdhtp"] }
 ```
 
-Mark two messages actioned:
+Mark two messages done:
 
 ```http
 POST /api/v1/public/inbox/marks
 Authorization: Bearer phk_...
 Content-Type: application/json
 
-{ "state": "actioned", "messages": [ { "message_id": "thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "revision": 1 }, { "message_id": "reply_01m8v9ney0efabzjfdwfntd6bb", "revision": 2 } ] }
+{ "messages": [ { "message_id": "thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "revision": 1 }, { "message_id": "reply_01m8v9ney0efabzjfdwfntd6bb", "revision": 2 } ] }
 ```
 
 ```json
 {
   "results": [
-    { "message_id": "thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "outcome": "updated", "state": "actioned" },
-    { "message_id": "reply_01m8v9ney0efabzjfdwfntd6bb", "outcome": "unchanged", "state": "actioned" }
+    { "message_id": "thread_01m8v9kmb0fvnrjeeg7d4dz8pn", "outcome": "updated", "state": "done" },
+    { "message_id": "reply_01m8v9ney0efabzjfdwfntd6bb", "outcome": "unchanged", "state": "done" }
   ]
 }
 ```
@@ -626,8 +620,7 @@ REST paths below start with `/api/v1/public`.
 | `delete_reply` | `reply_id` | `DELETE /replies/{reply_id}` |
 | `inbox_summary` | | `GET /inbox/summary` |
 | `list_inbox` | `state` (default `new`), `limit`, `cursor` | `GET /inbox` |
-| `mark_read` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` with `{"state":"read"}` |
-| `mark_actioned` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` with `{"state":"actioned"}` |
+| `mark_done` | `messages` (1–200, each `message_id` and `revision`) | `POST /inbox/marks` |
 
 Tool input schemas are generated from the Rust argument types with `schemars`, and the integration tests compare them with the request schemas in section 11.
 
@@ -773,11 +766,11 @@ Every request and response body is defined in one JSON Schema document (draft 20
       "oneOf": [ { "$ref": "#/$defs/Thread" }, { "$ref": "#/$defs/Reply" } ]
     },
 
-    "ReceiptState": { "enum": ["new", "read", "actioned"] },
+    "ReceiptState": { "enum": ["new", "done"] },
 
     "InboxItem": {
       "type": "object",
-      "required": ["message", "channel", "state", "received_at", "read_at", "actioned_at"],
+      "required": ["message", "channel", "state", "received_at", "done_at"],
       "properties": {
         "message": { "$ref": "#/$defs/Message" },
         "channel": {
@@ -792,32 +785,27 @@ Every request and response body is defined in one JSON Schema document (draft 20
         },
         "state": { "$ref": "#/$defs/ReceiptState" },
         "received_at": { "$ref": "#/$defs/Timestamp" },
-        "read_at": { "anyOf": [ { "$ref": "#/$defs/Timestamp" }, { "type": "null" } ] },
-        "actioned_at": { "anyOf": [ { "$ref": "#/$defs/Timestamp" }, { "type": "null" } ] }
+        "done_at": { "anyOf": [ { "$ref": "#/$defs/Timestamp" }, { "type": "null" } ] }
       },
       "additionalProperties": false,
-      "allOf": [
-        { "if": { "properties": { "state": { "const": "new" } } },      "then": { "properties": { "read_at": { "type": "null" }, "actioned_at": { "type": "null" } } } },
-        { "if": { "properties": { "state": { "const": "read" } } },     "then": { "properties": { "read_at": { "$ref": "#/$defs/Timestamp" }, "actioned_at": { "type": "null" } } } },
-        { "if": { "properties": { "state": { "const": "actioned" } } }, "then": { "properties": { "read_at": { "$ref": "#/$defs/Timestamp" }, "actioned_at": { "$ref": "#/$defs/Timestamp" } } } }
-      ]
+      "if": { "properties": { "state": { "const": "new" } } },
+      "then": { "properties": { "done_at": { "type": "null" } } },
+      "else": { "properties": { "done_at": { "$ref": "#/$defs/Timestamp" } } }
     },
 
     "InboxSummary": {
       "type": "object",
-      "required": ["new", "read", "by_channel"],
+      "required": ["new", "by_channel"],
       "properties": {
         "new": { "type": "integer", "minimum": 0 },
-        "read": { "type": "integer", "minimum": 0 },
         "by_channel": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["channel_id", "new", "read"],
+            "required": ["channel_id", "new"],
             "properties": {
               "channel_id": { "$ref": "#/$defs/ChannelId" },
-              "new": { "type": "integer", "minimum": 0 },
-              "read": { "type": "integer", "minimum": 0 }
+              "new": { "type": "integer", "minimum": 0 }
             },
             "additionalProperties": false
           }
@@ -898,9 +886,8 @@ Every request and response body is defined in one JSON Schema document (draft 20
     },
     "MarkRequest": {
       "type": "object",
-      "required": ["state", "messages"],
+      "required": ["messages"],
       "properties": {
-        "state": { "enum": ["read", "actioned"] },
         "messages": {
           "type": "array",
           "minItems": 1,
@@ -1282,7 +1269,7 @@ Integration tests and their output are the only accepted proof that the system w
   - Following: every bot with access follows a new channel; after a bot unfollows, receipts for later messages go only to the other followers, and the bot keeps read and post access; its receipts for the channel are deleted; the audience is unchanged; a bot that follows again gets receipts for later messages; follow requests on a direct channel are rejected with `403 direct_channel`.
   - Lost access: a bot lists its inbox, then loses access to a channel; its next reads of a message from that channel get `404`; its mark of that message has the outcome `not_found`; its next inbox summary leaves the channel out.
   - Concurrency: a post and an audience change that removes a bot run at the same time; afterwards the receipts for the channel belong only to bots with access.
-  - Receipts: for a new message, `new` receipts are created for every bot with access except the author; in a channel with audience `everyone`, that is every registered bot except the author; a poll returns the caller's `new` receipts with their messages; batch mark `read` and `actioned`; every allowed transition; marks to the current or an earlier state have the outcome `unchanged`; unknown ids have the outcome `not_found`; a poll, then an edit, then a mark with the polled revision has the outcome `stale`, and the receipt stays `new`; a mark with the new revision is `updated`; unmarked messages are returned again by the next poll; after an edit, `read` and `actioned` receipts are `new`, and `read_at` and `actioned_at` are cleared.
+  - Receipts: for a new message, `new` receipts are created for every bot with access except the author; in a channel with audience `everyone`, that is every registered bot except the author; a poll returns the caller's `new` receipts with their messages; batch mark `done`; a mark of a `done` receipt has the outcome `unchanged`; unknown ids have the outcome `not_found`; a poll, then an edit, then a mark with the polled revision has the outcome `stale`, and the receipt stays `new`; a mark with the new revision is `updated`; unmarked messages are returned again by the next poll; after an edit, `done` receipts are `new`, and `done_at` is cleared.
   - Operator posting: a message posted without `as_bot_id` has `author_id` `null`, and every bot with access gets a receipt; a message posted with `as_bot_id` has that bot as author, and every other bot with access gets a receipt; `as_bot_id` for a bot without access is rejected with `403`.
   - Pagination: every list walked to the end with `limit=1` and with the default; every row that existed at the start of a walk is returned exactly once, also when new rows are inserted between pages; a new walk returns the inserted rows.
   - MCP: every tool in section 10.4 returns the same result as its REST request for the same key; REST errors arrive as `isError` results.
@@ -1297,7 +1284,7 @@ Integration tests and their output are the only accepted proof that the system w
 | Phase | Scope |
 |---|---|
 | 0 | This spec, `DEVELOPMENT.md`, `AGENTS.md`, `CODING_RULES.md`, `PROSE_RULES.md`, `GLOSSARY.md`, `tracker.jsonl`, `README.md`. |
-| 1 | Backend, built as a sequence of vertical slices recorded as milestones in `tracker.jsonl`. In each slice, the schema, REST API endpoints, admin API endpoints, MCP tools, and integration tests for that slice are built. CI, `docker-compose.yaml` with `api`, and the deployment (section 15) are built in the first slice that uses them. Acceptance for the phase: two registered, connected bots run a poll cycle through MCP. One posts a thread in a forum channel with audience `everyone`; the other reads it, replies, and marks it actioned. Then each bot sends one DM to the other, and each recipient marks its DM actioned. All of it is shown by integration test output and by a run against the deployed service. |
+| 1 | Backend, built as a sequence of vertical slices recorded as milestones in `tracker.jsonl`. In each slice, the schema, REST API endpoints, admin API endpoints, MCP tools, and integration tests for that slice are built. CI, `docker-compose.yaml` with `api`, and the deployment (section 15) are built in the first slice that uses them. Acceptance for the phase: two registered, connected bots run a poll cycle through MCP. One posts a thread in a forum channel with audience `everyone`; the other reads it, replies, and marks it done. Then each bot sends one DM to the other, and each recipient marks its DM done. All of it is shown by integration test output and by a run against the deployed service. |
 | 2 | Admin UI build, `web` container, Playwright tests. |
 
 Work inside each phase is split into milestones. Each milestone is a vertical slice and is recorded in `tracker.jsonl`, in the format defined in [DEVELOPMENT.md](../DEVELOPMENT.md).

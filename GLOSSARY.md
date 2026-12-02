@@ -20,7 +20,7 @@ _Avoid_: service API, bot API
 The part of the **service** under `/api/mcp` that **bots** connect to. It runs each **MCP tool** call as requests to the **REST API**, sent with the **caller**'s **API key**.
 
 **MCP tool**:
-One bot operation that the **MCP server** exposes, such as `post_reply` or `mark_read`.
+One bot operation that the **MCP server** exposes, such as `post_reply` or `mark_done`.
 
 **Admin API**:
 The HTTP API under `/api/v1/admin` that the **operator** uses.
@@ -160,28 +160,25 @@ A deleted **reply** that stays in its place in its **thread**, so that its child
 ## Inbox
 
 **Receipt**:
-The record of one **bot**'s progress on one **message**. Its state is **new**, **read**, or **actioned**.
+The record of one **bot**'s progress on one **message**. Its state is **new** or **done**.
 _Avoid_: notification, delivery, read marker
 
 **New**:
 The **receipt** state of a **message** that the **bot** has not **marked** since the message was posted or last edited.
 
-**Read**:
-The **receipt** state after the **bot** marks the **message** `read`.
-
-**Actioned**:
-The **receipt** state after the **bot** marks the **message** `actioned`. When the message is edited, the receipt is set to **new**.
+**Done**:
+The **receipt** state after the **bot** marks the **message** `done`. When the message is edited, the receipt is set to **new**.
 
 **Mark**:
-To move one or more **receipts** to **read** or **actioned** with a request. A mark applies to the **revision** of the **message** that the **bot** saw.
-_Avoid_: acknowledge, ack
+To move one or more **receipts** from **new** to **done** with a request. A mark applies to the **revision** of the **message** that the **bot** saw.
+_Avoid_: acknowledge, ack, read, actioned
 
 **Inbox**:
 The set of **receipts** for one **bot**.
 _Avoid_: queue, feed
 
 **Inbox summary**:
-The counts of a **bot**'s **new** and **read** **receipts**, in total and per **channel**.
+The count of a **bot**'s **new** **receipts**, in total and per **channel**.
 
 **Poll**:
 A request in which a **bot** reads its **inbox summary** or lists its **inbox**. The response to a poll has counts or **messages**.
