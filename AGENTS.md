@@ -27,7 +27,7 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 5. **Receipts.** A poll returns a bot's receipts and their messages. A bot marks its receipts `read` or `actioned`: `new` → `read` → `actioned`, or `new` → `actioned`. When a message is edited, all its receipts are set to `new`. A mark applies to the revision the bot saw (spec section 6).
 6. **Pagination.** All list endpoints use SeaORM's `Cursor`. Do not write hand-rolled offset or keyset pagination.
 7. **Configuration and secrets.** All configuration comes from environment variables read at start-up (spec section 15.3). Never commit a key, password, connection string, or `.env` file. Never print an API key except in the one response that creates or rotates it.
-8. **Static checks.** Before every commit that changes `backend/`, run from `backend/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`. All three must pass. For a change in `web/`, run from `web/`: `pnpm format:check`, `pnpm lint`, `pnpm typecheck` (`CODING_RULES.md` part 2). All three must pass.
+8. **Static checks.** Before every commit that changes `backend/`, run from `backend/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`. All three must pass. For a change in `web/`, run the format check, the lint, and the type check from `web/`. All three must pass (`CODING_RULES.md` part 2).
 9. **Prose and vocabulary.** All non-code writing follows [PROSE_RULES.md](PROSE_RULES.md): code comments, README files, agent instructions, ADRs, docs, commit messages, and pull request text. Read it in full before you write or edit any of these. Use only the terms in [GLOSSARY.md](GLOSSARY.md). To use a new term, add it to the glossary first, in the same pull request.
 
 ## How this project is developed
@@ -43,7 +43,7 @@ pigeonhole is built only as working software, one vertical slice at a time. [DEV
 
 ## Coding rules
 
-The rules in [CODING_RULES.md](CODING_RULES.md) apply to all Rust, TypeScript, and SolidJS code. Read that file in full before writing or reviewing code in this repository. Part 2 of that file has the TypeScript and SolidJS rules and their lint, type-check, and format configuration. Part 1 contains three verbatim sources for Rust:
+The rules in [CODING_RULES.md](CODING_RULES.md) apply to all Rust, TypeScript, and SolidJS code. Read that file in full before writing or reviewing code in this repository. Part 2 of that file has the TypeScript and SolidJS lint rules and compiler checks. Part 1 contains three verbatim sources for Rust:
 
 1. Rust API Guidelines Checklist (The Rust Project), reproduced below.
 2. Pragmatic Rust Guidelines Checklist (Microsoft), reproduced below.

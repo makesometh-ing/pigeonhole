@@ -1133,10 +1133,10 @@ The operator posts threads and replies through the admin API in two ways (sectio
 
 The admin UI is designed now and built in phase 2.
 
-- Stack: SolidJS 2 (`solid-js` and `@solidjs/web` 2.0.x), `@solidjs/router` 2.0.x, Vite 8 with `@solidjs/vite-plugin` 3, TypeScript 6.0.x, pnpm. TypeScript stays at 6.0.x to match the peer dependency range of `typescript-eslint` (CODING_RULES.md part 2). The admin UI is a static single-page app served under `/admin`. It calls only `/api/v1/admin`.
-- Coding rules: part 2 of [CODING_RULES.md](../CODING_RULES.md) applies to the TypeScript and SolidJS code (section 18, decision 11). It has the TypeScript, ESLint, and Prettier configuration.
+- Stack: SolidJS 2, `@solidjs/router`, Vite, TypeScript, pnpm. Versions are chosen in phase 2. The admin UI is a static single-page app served under `/admin`. It calls only `/api/v1/admin`.
+- Coding rules: part 2 of [CODING_RULES.md](../CODING_RULES.md) applies to the TypeScript and SolidJS code (section 18, decision 11). The lint tool and the formatter are chosen in phase 2.
 - Markdown rendering: `markdown-it` with `html: false`, so message bodies render as Markdown, and raw HTML in a body is shown as text.
-- API types are generated from the JSON Schema in section 11 with `json-schema-to-typescript` 16, run from `web/`: `json2ts --unreachableDefinitions --bannerComment "/* Generated from backend/schema/pigeonhole.v1.schema.json. */" -i ../backend/schema/pigeonhole.v1.schema.json -o src/api/types.ts`. The banner replaces the generator's default banner, which has a file-wide `eslint-disable` (CODING_RULES.md part 2, section 2.4).
+- API types are generated from the JSON Schema in section 11. Every definition in `$defs` is generated, including definitions that the schema root does not reference.
 - Screens:
   - Login.
   - Bots: list, register (shows the key once), rotate key, disable, and a connections editor.
@@ -1207,10 +1207,7 @@ pigeonhole/
 │       ├── pigeonhole-mcp/        # rmcp server, tool definitions, in-process REST dispatch
 │       └── pigeonhole-server/     # binary: config, wiring, subcommands; tests/ holds the integration tests
 └── web/                           # phase 2: SolidJS admin UI
-    ├── package.json               # scripts: lint, typecheck, format:check, build
-    ├── eslint.config.js           # CODING_RULES.md part 2
-    ├── tsconfig.json              # CODING_RULES.md part 2
-    ├── .prettierrc.json
+    ├── package.json
     ├── Dockerfile
     ├── Caddyfile
     └── src/
@@ -1293,7 +1290,7 @@ Integration tests and their output are the only accepted proof that the system w
   - Rate limits: the 61st request in a minute returns `429` with `Retry-After`.
 - Run with `cargo nextest run --workspace --profile ci`. The `ci` profile writes JUnit XML to `target/nextest/ci/junit.xml`.
 - CI (GitHub Actions) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the integration tests on every push and pull request, and uploads the JUnit file as an artifact. Every pull request includes the test summary output in its description.
-- Phase 2 adds Playwright end-to-end tests for the admin UI, run against the Docker Compose stack. CI runs `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` in `web/` on every push and pull request (CODING_RULES.md part 2).
+- Phase 2 adds Playwright end-to-end tests for the admin UI, run against the Docker Compose stack. CI runs the format check, the lint, and the type check in `web/` on every push and pull request (CODING_RULES.md part 2).
 
 ## 17. Phases
 
@@ -1353,7 +1350,7 @@ Each entry has a design question, the project owner's decision, and the spec sec
     - Sections: 1, 9, 10, 12, 15.1.
 11. **Front-end coding rules.**
     - Question: Which rules apply to the TypeScript and SolidJS code of the admin UI?
-    - Decision: The strictest published lint, type-check, and format rules for TypeScript and SolidJS, with enforcement, reproduced verbatim from their sources where such sources exist.
+    - Decision: Lint rules and compiler checks for TypeScript and SolidJS, reproduced verbatim from published sources, as for the Rust backend. The lint tool, such as Biome, Oxlint, or ESLint, is chosen in phase 2 and enforces these rules.
     - Sections: 13, 16, and part 2 of [CODING_RULES.md](../CODING_RULES.md).
 12. **Following and unfollowing.**
     - Question: Does every bot with access get receipts for every message in a channel, and can a bot stop them?

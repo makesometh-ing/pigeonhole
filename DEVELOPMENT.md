@@ -62,7 +62,7 @@ An issue becomes `done` when its pull request is merged. Every pull request need
 | Change | Other merge conditions |
 |---|---|
 | `backend/` | The integration tests pass, and the description has the `cargo nextest` summary (the proof package). |
-| `web/` | `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` pass. In phase 2, the Playwright tests pass. |
+| `web/` | The format check, the lint, and the type check pass (`CODING_RULES.md` part 2). The Playwright tests pass. |
 | Docs, rule files, and `tracker.jsonl` only | None. |
 
 ### Milestone format

@@ -3,7 +3,7 @@
 This file has the coding rules for all code in this repository, in two parts:
 
 - Part 1: Rust. Three published texts, reproduced verbatim (sources 1 to 3).
-- Part 2: TypeScript and SolidJS. The tools, their configuration, and their enforcement, with six published texts reproduced verbatim (sources 4 to 9).
+- Part 2: TypeScript and SolidJS. Lint rules and compiler checks from six published texts, reproduced verbatim (sources 4 to 9).
 
 ## Part 1: Rust
 
@@ -3946,146 +3946,26 @@ Relative links in source 3 resolve against <https://microsoft.github.io/rust-gui
 
 ## Part 2: TypeScript and SolidJS
 
-These rules apply to all TypeScript and SolidJS code in `web/`: the admin UI (spec section 13). The tools, their configuration, and the enforcement are set in sections 2.1 to 2.4. Sources 4 to 9 below are reproduced verbatim. They contain the rule sets turned on by the configuration.
+These rules apply to all TypeScript and SolidJS code in `web/` (the admin UI, spec section 13). They are reproduced verbatim from the published texts listed under "Sources" below. The rules are lint rules and compiler checks, listed by name.
 
 How to apply them:
 
-- Follow every rule that is turned on in the configuration in section 2.2. The rule lists are in sources 5, 6, 7 (table "Rules"), 8, and 9.
+- Every rule turned on in sources 5, 6, and 8 applies, with the options given there. Source 8 is the `v2-strict` set of `eslint-plugin-solid`: the `v2` rules plus the `v2-strict` rules. The rule descriptions are in source 7, table "Rules".
+- Every compiler check in source 9 is turned on.
+- The lint tool (for example Biome, Oxlint, or ESLint with `typescript-eslint` and `eslint-plugin-solid`) is chosen in phase 2. The chosen tool must enforce every rule above. A rule that the tool cannot enforce is listed in the pull request that sets up the tool, with the tool's nearest rule or the reason it is left out.
+- Code is formatted with one formatter, chosen with the lint tool. Source 4 has the typescript-eslint guidance on formatting.
+- Lint warnings fail the build in the same way as errors.
+- A lint override names the rule and gives a reason, and covers one line. A file-wide override, or a rule turned off in the lint configuration, is listed with its reason in the pull request.
 - Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the pull request.
 
-### 2.1 Tools
-
-| Concern | Tool | Configuration |
-|---|---|---|
-| Type checking | TypeScript compiler, `tsc --noEmit` | `tsconfig.json` extends `@tsconfig/strictest` (source 9) and adds the Solid JSX settings. |
-| Linting | ESLint 10 with a flat config, with type information (typed linting) | `@eslint/js` `recommended`; `typescript-eslint` `strictTypeChecked` (source 5) and `stylisticTypeChecked` (source 6); `eslint-plugin-solid` `v2-strict` (source 8); `@eslint-community/eslint-plugin-eslint-comments` `recommended` with `require-description`; `eslint-config-prettier` last. |
-| Formatting | Prettier | Prettier defaults. `.prettierrc.json` contains `{}`. |
-
-Facts behind this configuration:
-
-- `strict-type-checked` is the strictest typescript-eslint configuration for production use. It contains all of `recommended`, `recommended-type-checked`, and `strict` (source 4).
-- `stylistic-type-checked` contains all of `stylistic`, plus the stylistic rules that use type information (source 4).
-- `v2-strict` is the strictest `eslint-plugin-solid` configuration for Solid 2.0. It contains everything in `v2`, plus the rules added in `v2-strict` (source 8). The admin UI uses `solid-js` 2.0.x.
-- `@tsconfig/strictest` is the strictest base `tsconfig.json` published in the `tsconfig/bases` repository (source 9).
-- The typescript-eslint configurations contain lint rules only. Their publisher recommends Prettier or an equivalent for formatting (source 4). Formatting is checked by Prettier.
-- With `require-description` and `reportUnusedDisableDirectives`, every lint override is visible and has a reason.
-
-Versions, checked against the npm registry on 2026-12-02:
-
-| Package | Version range in `web/package.json` | Reason |
-|---|---|---|
-| `typescript` | `~6.0.3` | `typescript-eslint` 8.74.0 has the peer dependency `typescript >=4.8.4 <6.1.0`. TypeScript 7.0.2 is outside that range. |
-| `eslint` | `^10.16.0` | Within the peer ranges of `typescript-eslint` 8.74.0, `eslint-plugin-solid` 0.20.1, `@eslint/js` 10, and `@eslint-community/eslint-plugin-eslint-comments` 4.8.1. |
-| `@eslint/js` | `^10.0.1` | Peer dependency `eslint ^10.0.0`. |
-| `typescript-eslint` | `8.74.0` | Source 5 and source 6 are from this release line. |
-| `eslint-plugin-solid` | `0.20.1` | Latest release. It has the `v2` and `v2-strict` configurations (source 8). Versions below 1.0 can change rules in any release, so the version is exact. |
-| `@eslint-community/eslint-plugin-eslint-comments` | `^4.8.1` | Has the flat `recommended` configuration. |
-| `eslint-config-prettier` | `^10.1.9` | A configuration with the ESLint rules that conflict with Prettier turned off. |
-| `prettier` | `^3.10.1` | Formatter. |
-| `@tsconfig/strictest` | `^2.0.9` | Source 9. |
-| `globals` | `^17.15.0` | Browser globals for ESLint. |
-| `solid-js`, `@solidjs/web` | `^2.0.4` | Solid 2. `@solidjs/web` is the JSX import source (`jsxImportSource` in section 2.2). |
-| `vite` | `^8.4.1` | Within the peer range of `@solidjs/vite-plugin` 3.0.1: `vite ^8.0.0 \|\| ^9.0.0`. |
-| `@solidjs/vite-plugin` | `^3.0.1` | The Vite plugin for Solid 2. |
-| `json-schema-to-typescript` | `^16.0.0` | Generates the API types (spec section 13). |
-
-The exact versions are fixed in `web/pnpm-lock.yaml`. Upgrade TypeScript to 6.1 or later only after a `typescript-eslint` release has it in its peer dependency range.
-
-### 2.2 Configuration
-
-`web/tsconfig.json`:
-
-```json
-{
-  "extends": "@tsconfig/strictest/tsconfig.json",
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "preserve",
-    "jsxImportSource": "@solidjs/web",
-    "verbatimModuleSyntax": true,
-    "types": ["vite/client"],
-    "noEmit": true
-  },
-  "include": ["src", "vite.config.ts"]
-}
-```
-
-`web/eslint.config.js`:
-
-```js
-// @ts-check
-import js from "@eslint/js";
-import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
-import prettier from "eslint-config-prettier";
-import solid from "eslint-plugin-solid/configs/v2-strict";
-import { defineConfig } from "eslint/config";
-import globals from "globals";
-import tseslint from "typescript-eslint";
-
-export default defineConfig(
-  { ignores: ["dist/"] },
-  {
-    files: ["**/*.{ts,tsx}"],
-    extends: [
-      js.configs.recommended,
-      tseslint.configs.strictTypeChecked,
-      tseslint.configs.stylisticTypeChecked,
-      solid,
-      comments.recommended,
-    ],
-    languageOptions: {
-      globals: globals.browser,
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    linterOptions: {
-      reportUnusedDisableDirectives: "error",
-    },
-    rules: {
-      "@eslint-community/eslint-comments/require-description": "error",
-    },
-  },
-  prettier,
-);
-```
-
-`web/package.json` scripts:
-
-```json
-{
-  "scripts": {
-    "format:check": "prettier --check .",
-    "lint": "eslint --max-warnings 0 .",
-    "typecheck": "tsc --noEmit"
-  }
-}
-```
-
-### 2.3 Enforcement
-
-- Before every commit that changes `web/`, run from `web/`: `pnpm format:check`, `pnpm lint`, `pnpm typecheck`. All three must pass (`AGENTS.md` project rule 8).
-- CI (GitHub Actions) runs the same three commands on every push and pull request. The build fails if any of the three commands fails.
-- `eslint --max-warnings 0` turns every warning into a failure, including the rules set to `warn` in the shared configurations.
-- Each linter, formatter, and type package has the version range from the table in section 2.1 in `web/package.json`. `web/pnpm-lock.yaml` is committed, so the exact versions are fixed. Under source 4, the rules of `strict-type-checked` can change outside major versions, so each upgrade is a separate pull request with the new lint output.
-
-### 2.4 Overrides and type escapes
-
-- A lint override is a single-line comment, `// eslint-disable-next-line <rule> -- <reason>`. A disable comment without a reason is reported by `require-description`. A disable comment that matches no problem is reported through `reportUnusedDisableDirectives`.
-- A file-wide override, or a change to a rule in `eslint.config.js`, is listed with its reason in the pull request description.
-- `any`, non-null assertions (`!`), and `@ts-ignore` are errors under source 5 (`no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`). Each `@ts-expect-error` directive must have a description of at least 10 characters.
-
-### 2.5 Sources
+Sources:
 
 | # | Source | Publisher | Licence | Revision | Retrieved |
 |---|---|---|---|---|---|
 | 4 | Shared Configs: <https://typescript-eslint.io/users/configs/> (file `docs/users/Shared_Configurations.mdx` in <https://github.com/typescript-eslint/typescript-eslint>), excerpts | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
 | 5 | `strict-type-checked` flat config: file `packages/eslint-plugin/src/configs/flat/strict-type-checked.ts` in <https://github.com/typescript-eslint/typescript-eslint> | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
 | 6 | `stylistic-type-checked` flat config: file `packages/eslint-plugin/src/configs/flat/stylistic-type-checked.ts` in <https://github.com/typescript-eslint/typescript-eslint> | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
-| 7 | Solid ESLint Plugin README, sections "Solid 2.0" and "Rules": file `README.md` in <https://github.com/solidjs-community/eslint-plugin-solid>, excerpts | solidjs-community | MIT | commit `d3e946cf6282c2244c25724d33c29fc2725606d6` | 2026-12-02 |
+| 7 | Solid ESLint Plugin README, sections "Solid 2.0", "Oxlint", and "Rules": file `README.md` in <https://github.com/solidjs-community/eslint-plugin-solid>, excerpts | solidjs-community | MIT | commit `d3e946cf6282c2244c25724d33c29fc2725606d6` | 2026-12-02 |
 | 8 | `v2` and `v2-strict` configs: files `packages/eslint-plugin-solid/src/configs/v2.ts` and `packages/eslint-plugin-solid/src/configs/v2-strict.ts` in <https://github.com/solidjs-community/eslint-plugin-solid> | solidjs-community | MIT | commit `d3e946cf6282c2244c25724d33c29fc2725606d6` | 2026-12-02 |
 | 9 | `@tsconfig/strictest`: file `bases/strictest.json` in <https://github.com/tsconfig/bases> | tsconfig/bases (Microsoft) | MIT | commit `6aab4818dd3c0793d622aa2b7587f663c2762f82` | 2026-12-02 |
 
@@ -4484,6 +4364,38 @@ These configurations do not configure global variables in ESLint. You can do thi
 or with a package like [globals](https://www.npmjs.com/package/globals) by creating a configuration
 with a `languageOptions.globals` object. We recommend setting up global variables for Browser APIs
 as well as at least ES2015.
+
+<!-- END VERBATIM: source 7 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 7, Solid ESLint Plugin README, solidjs-community/eslint-plugin-solid@d3e946cf6282c2244c25724d33c29fc2725606d6, README.md, lines 187-211 -->
+
+### Oxlint
+
+The plugin's rules are AST-based, so they run under [Oxlint's JS
+plugin support](https://oxc.rs/docs/guide/usage/linter/js-plugins.html) without modification, and
+ESLint doesn't need to be installed. Add the plugin to `jsPlugins` in your `.oxlintrc.json` and
+enable the rules you want:
+
+```json
+{
+  "jsPlugins": ["eslint-plugin-solid"],
+  "rules": {
+    "solid/reactivity": "warn",
+    "solid/no-destructure": "error",
+    "solid/jsx-no-undef": "error"
+  }
+}
+```
+
+For Solid 2.0 projects, add `"settings": { "solid": { "version": 2 } }` to activate the
+version-aware rule behavior, and enable the 2.0 rules (`solid/removed-api`,
+`solid/no-single-arg-create-effect`, `solid/no-accessor-as-prop`,
+`solid/no-store-mutation-outside-setter`, `solid/no-write-in-pure-computation`,
+`solid/no-unused-signal`, `solid/prefer-structured-class`, and the server function rules `solid/valid-use-server`,
+`solid/require-async-server-function`, `solid/no-invalid-server-capture`, and
+`solid/no-browser-globals-in-server-function`).
 
 <!-- END VERBATIM: source 7 -->
 
