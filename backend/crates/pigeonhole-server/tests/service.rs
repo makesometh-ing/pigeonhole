@@ -9,6 +9,8 @@ mod common;
 mod dms;
 #[path = "service/inbox.rs"]
 mod inbox;
+#[path = "service/milestone_1.rs"]
+mod milestone_1;
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Stdio;
