@@ -1,4 +1,4 @@
-//! Forum channel creation and the channel response.
+//! Forum channel creation, channel access, and channel responses.
 
 use axum::Extension;
 use axum::extract::State;
@@ -6,18 +6,18 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId};
-use pigeonhole_entity::{bot, channel, channel_admin};
+use pigeonhole_entity::{bot, channel, channel_admin, message};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{
-    ActiveEnum, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, TransactionTrait,
+    ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    IntoActiveModel, PaginatorTrait, QueryFilter, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::body::{ApiJson, present, text_error};
+use crate::body::{ApiJson, ApiPath, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::{ApiError, FieldError};
 
@@ -45,7 +45,7 @@ enum AudienceSetting {
 }
 
 #[derive(Serialize)]
-struct Channel {
+pub(crate) struct Channel {
     id: ChannelId,
     kind: String,
     title: Option<String>,
@@ -63,6 +63,65 @@ struct Channel {
     updated_at: DateTime<Utc>,
     #[serde(serialize_with = "optional_timestamp")]
     deleted_at: Option<DateTime<Utc>>,
+}
+
+impl Channel {
+    fn new(row: channel::Model, thread_count: u64, is_admin: bool) -> Self {
+        let participant_ids = participants(&row);
+        Self {
+            id: ChannelId::from_uuid(row.id),
+            kind: row.kind.to_value(),
+            title: row.title,
+            description: row.description,
+            audience: row.audience.map(|audience| audience.to_value()),
+            participant_ids,
+            thread_count,
+            last_message_at: row.last_message_at,
+            is_admin,
+            following: true,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
+        }
+    }
+}
+
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(id): ApiPath<ChannelId>,
+) -> Result<Response, ApiError> {
+    require_access(&state.db, id, caller.id, &request_id).await?;
+    let row = channel::Entity::find_by_id(id.uuid())
+        .filter(channel::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::channel_not_found)?;
+    let is_admin = channel_admin::Entity::find_by_id((id.uuid(), caller.id.uuid()))
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .is_some();
+    let response = with_thread_count(&state.db, row, is_admin)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    Ok(super::json(StatusCode::OK, response))
+}
+
+pub(crate) async fn with_thread_count(
+    db: &impl ConnectionTrait,
+    row: channel::Model,
+    is_admin: bool,
+) -> Result<Channel, DbErr> {
+    let threads = message::Entity::find()
+        .filter(message::Column::ChannelId.eq(row.id))
+        .filter(message::Column::Kind.eq(message::MessageKind::Thread))
+        .filter(message::Column::DeletedAt.is_null())
+        .count(db)
+        .await?;
+    Ok(Channel::new(row, threads, is_admin))
 }
 
 pub(crate) async fn create(
@@ -96,22 +155,7 @@ pub(crate) async fn create(
         .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = Channel {
-        id: ChannelId::from_uuid(row.id),
-        kind: row.kind.to_value(),
-        title: row.title,
-        description: row.description,
-        audience: row.audience.map(|audience| audience.to_value()),
-        participant_ids: None,
-        thread_count: 0,
-        last_message_at: row.last_message_at,
-        is_admin: true,
-        following: true,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        deleted_at: row.deleted_at,
-    };
-    Ok(super::json(StatusCode::CREATED, channel))
+    Ok(super::json(StatusCode::CREATED, Channel::new(row, 0, true)))
 }
 
 async fn insert_channel(
@@ -149,6 +193,30 @@ async fn insert_channel(
     .exec_without_returning(transaction)
     .await?;
     Ok(row)
+}
+
+pub(crate) fn participants(row: &channel::Model) -> Option<[BotId; 2]> {
+    Some([
+        BotId::from_uuid(row.dm_bot_low?),
+        BotId::from_uuid(row.dm_bot_high?),
+    ])
+}
+
+pub(crate) async fn require_access(
+    db: &impl ConnectionTrait,
+    channel_id: ChannelId,
+    caller: BotId,
+    request_id: &RequestId,
+) -> Result<(), ApiError> {
+    let access = bots_with_access(channel_id)
+        .expr(Expr::val(1))
+        .and_where(bot::Column::Id.eq(caller.uuid()))
+        .to_owned();
+    db.query_one(&access)
+        .await
+        .map_err(|error| ApiError::internal(request_id, error))?
+        .ok_or_else(ApiError::channel_not_found)?;
+    Ok(())
 }
 
 /// Builds a query over the bots that have access to the channel.

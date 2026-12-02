@@ -7,6 +7,8 @@ mod auth;
 mod body;
 mod bot;
 mod channel;
+mod connection;
+mod dm;
 mod error;
 mod health;
 mod middleware;
@@ -17,7 +19,7 @@ use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
 
@@ -59,15 +61,21 @@ pub fn public_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/me", get(bot::me))
         .route("/channels", post(channel::create))
+        .route("/channels/{channel_id}", get(channel::get))
         .route("/channels/{channel_id}/threads", post(thread::post))
+        .route("/dms", post(dm::open))
         .with_state(state.clone());
     Router::new().nest("/api/v1/public", with_bot_auth(state, routes))
 }
 
-/// Builds the admin API routes and protects bot registration with admin token authentication.
+/// Builds the admin API routes. Every route except `/tokens` requires an admin token.
 pub fn admin_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/bots", post(admin::register_bot))
+        .route(
+            "/bots/{bot_id}/connections/{other_bot_id}",
+            put(connection::add),
+        )
         .route_layer(from_fn_with_state(state.clone(), auth::operator))
         .route("/tokens", post(admin::login))
         .with_state(state);

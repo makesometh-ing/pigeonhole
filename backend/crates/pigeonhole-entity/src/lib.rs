@@ -4,5 +4,6 @@ pub mod api_key;
 pub mod bot;
 pub mod channel;
 pub mod channel_admin;
+pub mod connection;
 pub mod message;
 pub mod receipt;

@@ -24,7 +24,7 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use crate::channel::{CreateChannel, PostThread};
+use crate::channel::{CreateChannel, GetChannel, PostThread, SendDm};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
@@ -88,6 +88,24 @@ impl Server {
     }
 
     #[tool(
+        description = "Return the channel with this id. For a forum channel, the result includes its title, description, audience, and whether the caller is a channel admin. For a direct channel, the result includes the two participant ids.",
+        input_schema = schema_for_input::<GetChannel>().expect("Channel input schema must describe an object"),
+        output_schema = output_schema("Channel")
+    )]
+    async fn get_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let channel_id = arguments
+            .get("channel_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.dispatch(&parts, Method::GET, &["channels", channel_id], &[], None)
+            .await
+    }
+
+    #[tool(
         description = "Create a forum channel with audience everyone. The caller becomes a channel admin, and so does each bot in admin_ids. Returns the channel, including its id.",
         input_schema = schema_for_input::<CreateChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
@@ -128,6 +146,53 @@ impl Server {
             &["channels", channel_id, "threads"],
             &[],
             Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Send a DM to a connected bot, as a new thread in the direct channel with that bot. The direct channel is created with the first DM and opened before the thread is posted. The other participant gets a new receipt. Returns the thread, including its id. Fails with the error not_connected if the two bots are not connected.",
+        input_schema = schema_for_input::<SendDm>().expect("DM input schema must describe an object"),
+        output_schema = output_schema("Thread")
+    )]
+    async fn send_dm(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let thread: JsonObject = ["title", "body"]
+            .into_iter()
+            .filter_map(|field| {
+                arguments
+                    .remove(field)
+                    .map(|value| (field.to_owned(), value))
+            })
+            .collect();
+        let (status, opened) = self
+            .rest(
+                &parts,
+                Method::POST,
+                &["dms"],
+                &[],
+                Some(Value::Object(arguments)),
+            )
+            .await?;
+        if !status.is_success() {
+            return Ok(tool_result(status, opened));
+        }
+        let channel_id = opened.get("id").and_then(Value::as_str).ok_or_else(|| {
+            dispatch_error(
+                &parts,
+                "Could not read the direct channel id.",
+                "REST response is missing the channel id",
+            )
+        })?;
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["channels", channel_id, "threads"],
+            &[],
+            Some(Value::Object(thread)),
         )
         .await
     }

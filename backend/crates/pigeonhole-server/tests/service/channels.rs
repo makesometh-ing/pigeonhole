@@ -3,23 +3,19 @@
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{bot, channel, channel_admin, message, receipt};
-use reqwest::{Method, StatusCode};
-use rmcp::model::{CallToolRequestParams, ClientConfig};
-use rmcp::service::{RoleClient, RunningService};
+use reqwest::StatusCode;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
     Set,
 };
 use serde_json::{Value, json};
 
-use super::common::{TestService, json_response, string, validate};
+use super::common::{
+    DMS, RegisteredBot, TestService, connect, register, rest_post, string, tool_post, tool_schemas,
+    validate,
+};
 
 const CHANNELS: &str = "/api/v1/public/channels";
-
-struct RegisteredBot {
-    id: BotId,
-    api_key: String,
-}
 
 #[tokio::test]
 async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> {
@@ -241,26 +237,17 @@ async fn channel_access_controls_posting_and_receipts() -> Result<()> {
     let db = service.database.connect().await?;
     let client = service.mcp(&author.api_key).await?;
 
-    let direct_id = ChannelId::new();
-    let mut participants = [author.id.uuid(), recipient.id.uuid()];
-    participants.sort_unstable();
-    let now = chrono::Utc::now();
-    channel::Model {
-        id: direct_id.uuid(),
-        kind: channel::ChannelKind::Direct,
-        title: None,
-        description: None,
-        audience: None,
-        dm_bot_low: Some(participants[0]),
-        dm_bot_high: Some(participants[1]),
-        last_message_at: None,
-        created_at: now,
-        updated_at: now,
-        deleted_at: None,
-    }
-    .into_active_model()
-    .insert(&db)
+    connect(&service, &token, author.id, recipient.id).await?;
+    let direct = rest_post(
+        &service,
+        &author.api_key,
+        DMS,
+        &json!({"bot_id": recipient.id}),
+        StatusCode::CREATED,
+        "Channel",
+    )
     .await?;
+    let direct_id = string(&direct, "id")?.parse::<ChannelId>()?;
 
     let forum = rest_post(
         &service,
@@ -530,17 +517,6 @@ async fn channel_id_errors_have_the_same_body_over_rest_and_mcp() -> Result<()> 
     Ok(())
 }
 
-async fn register(service: &TestService, token: &str, display_name: &str) -> Result<RegisteredBot> {
-    let registration = service
-        .register_bot(token, &json!({"display_name": display_name}))
-        .await?;
-    let bot_id = string(&registration["bot"], "id")?.parse()?;
-    Ok(RegisteredBot {
-        id: bot_id,
-        api_key: string(&registration, "api_key")?.to_owned(),
-    })
-}
-
 async fn assert_channel(
     db: &DatabaseConnection,
     channel: &Value,
@@ -591,52 +567,6 @@ fn thread_arguments(channel_id: &str, request: &Value) -> Value {
     arguments
 }
 
-async fn rest_post(
-    service: &TestService,
-    key: &str,
-    path: &str,
-    body: &Value,
-    status: StatusCode,
-    definition: &str,
-) -> Result<Value> {
-    let response = service
-        .request(Method::POST, path)
-        .bearer_auth(key)
-        .json(body)
-        .send()
-        .await?;
-    json_response(response, status, definition).await
-}
-
-async fn tool_post(
-    client: &RunningService<RoleClient, ClientConfig>,
-    tool: &'static str,
-    arguments: Value,
-    definition: &str,
-) -> Result<Value> {
-    let arguments = arguments
-        .as_object()
-        .context("Expected tool arguments")?
-        .clone();
-    let result = client
-        .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
-        .await?;
-    let is_error = definition == "Error";
-    assert_eq!(result.is_error, Some(is_error));
-    let [block] = result.content.as_slice() else {
-        anyhow::bail!("Expected one content block for {tool}");
-    };
-    let text = &block.as_text().context("Missing tool text content")?.text;
-    let body: Value = serde_json::from_str(text)?;
-    validate(definition, &body)?;
-    if is_error {
-        assert!(result.structured_content.is_none());
-    } else {
-        assert_eq!(result.structured_content.as_ref(), Some(&body));
-    }
-    Ok(body)
-}
-
 fn assert_validation(body: &Value, expected: &[&str]) -> Result<()> {
     assert_eq!(body["error"]["code"], "validation_failed");
     let details = body["error"]["details"]
@@ -648,23 +578,4 @@ fn assert_validation(body: &Value, expected: &[&str]) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     assert_eq!(fields, expected);
     Ok(())
-}
-
-async fn tool_schemas(
-    client: &RunningService<RoleClient, ClientConfig>,
-    name: &str,
-) -> Result<(jsonschema::Validator, jsonschema::Validator)> {
-    let tools = client.list_all_tools().await?;
-    let tool = tools
-        .iter()
-        .find(|tool| tool.name == name)
-        .with_context(|| format!("Missing {name} tool"))?;
-    let output = tool
-        .output_schema
-        .as_deref()
-        .context("Missing tool output schema")?;
-    let validator = |schema: &rmcp::model::JsonObject| {
-        jsonschema::draft202012::new(&json!(schema)).map_err(|error| anyhow::anyhow!("{error}"))
-    };
-    Ok((validator(&tool.input_schema)?, validator(output)?))
 }

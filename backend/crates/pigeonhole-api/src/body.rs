@@ -5,7 +5,7 @@ use std::str::FromStr;
 use axum::Json;
 use axum::extract::{FromRequest, FromRequestParts, Path, Request};
 use axum::http::request::Parts;
-use pigeonhole_domain::ChannelId;
+use pigeonhole_domain::{BotId, ChannelId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
@@ -38,21 +38,45 @@ impl PathId for ChannelId {
     const FIELD: &'static str = "channel_id";
 }
 
+impl PathId for BotId {
+    const FIELD: &'static str = "bot_id";
+}
+
 impl<T: PathId, S: Send + Sync> FromRequestParts<S> for ApiPath<T> {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let invalid_id = || {
-            ApiError::validation(vec![FieldError {
-                field: T::FIELD.to_owned(),
-                problem: "Must be a TypeID with the expected prefix.".into(),
-            }])
-        };
         let Path(value) = Path::<String>::from_request_parts(parts, state)
             .await
-            .map_err(|_error| invalid_id())?;
-        value.parse().map(Self).map_err(|_error| invalid_id())
+            .map_err(|_error| invalid_path_id(T::FIELD))?;
+        parse_id(&value, T::FIELD).map(Self)
     }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ApiPath<(BotId, BotId)> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Path((bot_id, other_bot_id)) =
+            Path::<(String, String)>::from_request_parts(parts, state)
+                .await
+                .map_err(|_error| invalid_path_id("path"))?;
+        Ok(Self((
+            parse_id(&bot_id, BotId::FIELD)?,
+            parse_id(&other_bot_id, "other_bot_id")?,
+        )))
+    }
+}
+
+fn parse_id<T: PathId>(value: &str, field: &str) -> Result<T, ApiError> {
+    value.parse().map_err(|_error| invalid_path_id(field))
+}
+
+fn invalid_path_id(field: &str) -> ApiError {
+    ApiError::validation(vec![FieldError {
+        field: field.to_owned(),
+        problem: "Must be a TypeID with the expected prefix.".into(),
+    }])
 }
 
 pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(

@@ -19,7 +19,8 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::body::{ApiJson, ApiPath, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
-use crate::channel::bots_with_access;
+use crate::channel::{bots_with_access, participants, require_access};
+use crate::connection;
 use crate::error::{ApiError, FieldError};
 
 #[derive(Deserialize)]
@@ -89,18 +90,7 @@ pub(crate) async fn post(
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
-    let access = bots_with_access(channel_id)
-        .expr(Expr::val(1))
-        .and_where(bot::Column::Id.eq(caller.id.uuid()))
-        .to_owned();
-    if transaction
-        .query_one(&access)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .is_none()
-    {
-        return Err(ApiError::channel_not_found());
-    }
+    require_access(&transaction, channel_id, caller.id, &request_id).await?;
     match channel.kind {
         channel::ChannelKind::Forum if request.title.is_none() => {
             return Err(ApiError::validation(vec![FieldError {
@@ -108,7 +98,11 @@ pub(crate) async fn post(
                 problem: "Title is required for a thread in a forum channel.".into(),
             }]));
         }
-        channel::ChannelKind::Forum | channel::ChannelKind::Direct => {}
+        channel::ChannelKind::Direct => {
+            let pair = participants(&channel).expect("A direct channel has two participants");
+            connection::require(&transaction, &request_id, pair).await?;
+        }
+        channel::ChannelKind::Forum => {}
     }
 
     let row = insert_thread(&transaction, channel_id, caller.id, request)

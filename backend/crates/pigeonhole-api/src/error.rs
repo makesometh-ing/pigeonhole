@@ -58,6 +58,18 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Channel not found.")
     }
 
+    pub(crate) fn bot_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Bot not found.")
+    }
+
+    pub(crate) fn not_connected() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "not_connected",
+            "The two bots must be connected.",
+        )
+    }
+
     pub(crate) fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,

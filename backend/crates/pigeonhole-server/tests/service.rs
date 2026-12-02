@@ -5,6 +5,8 @@ mod auth;
 #[path = "service/channels.rs"]
 mod channels;
 mod common;
+#[path = "service/dms.rs"]
+mod dms;
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Stdio;

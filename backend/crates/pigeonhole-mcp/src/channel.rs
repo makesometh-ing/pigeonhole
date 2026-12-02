@@ -1,6 +1,15 @@
-//! MCP arguments for creating a channel and posting a thread.
+//! MCP arguments for channels, threads, and DMs.
 
 use schemars::JsonSchema;
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the channel id.")]
+pub(crate) struct GetChannel {
+    /// Id of the forum channel or direct channel to read.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+}
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +75,29 @@ pub(crate) struct PostThread {
     )]
     title: Option<String>,
     /// Thread body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
+    #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
+    body: String,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "The tool schema describes the arguments. The REST API validates the JSON."
+)]
+pub(crate) struct SendDm {
+    /// Id of the connected bot to send the DM to.
+    #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    bot_id: String,
+    /// Thread title, 1 to 200 Unicode code points. Optional.
+    #[serde(default)]
+    #[schemars(
+        with = "String",
+        length(min = 1, max = 200),
+        regex(pattern = r"^[^\u0000]*$")
+    )]
+    title: Option<String>,
+    /// DM body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
     #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
     body: String,
 }

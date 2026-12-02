@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use pigeonhole_api::{AppState, operator::Operator};
+use pigeonhole_domain::BotId;
 use reqwest::header::CONTENT_TYPE;
-use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use rmcp::ServiceExt as _;
-use rmcp::model::ClientConfig;
+use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -29,6 +30,7 @@ pub(crate) const TOKENS: &str = "/api/v1/admin/tokens";
 pub(crate) const BOTS: &str = "/api/v1/admin/bots";
 pub(crate) const ME: &str = "/api/v1/public/me";
 pub(crate) const MCP: &str = "/api/mcp";
+pub(crate) const DMS: &str = "/api/v1/public/dms";
 
 pub(crate) struct TestDatabase {
     container: ContainerAsync<Postgres>,
@@ -190,4 +192,109 @@ pub(crate) fn validate(definition: &str, body: &Value) -> Result<()> {
         errors.join("; ")
     );
     Ok(())
+}
+
+pub(crate) struct RegisteredBot {
+    pub(crate) id: BotId,
+    pub(crate) api_key: String,
+}
+
+pub(crate) async fn register(
+    service: &TestService,
+    token: &str,
+    display_name: &str,
+) -> Result<RegisteredBot> {
+    let registration = service
+        .register_bot(token, &json!({"display_name": display_name}))
+        .await?;
+    let bot_id = string(&registration["bot"], "id")?.parse()?;
+    Ok(RegisteredBot {
+        id: bot_id,
+        api_key: string(&registration, "api_key")?.to_owned(),
+    })
+}
+
+pub(crate) fn connection_path(first: BotId, second: BotId) -> String {
+    format!("{BOTS}/{first}/connections/{second}")
+}
+
+pub(crate) async fn connect(
+    service: &TestService,
+    token: &str,
+    first: BotId,
+    second: BotId,
+) -> Result<()> {
+    let response = service
+        .request(Method::PUT, &connection_path(first, second))
+        .bearer_auth(token)
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(response.bytes().await?.is_empty());
+    Ok(())
+}
+
+pub(crate) async fn rest_post(
+    service: &TestService,
+    key: &str,
+    path: &str,
+    body: &Value,
+    status: StatusCode,
+    definition: &str,
+) -> Result<Value> {
+    let response = service
+        .request(Method::POST, path)
+        .bearer_auth(key)
+        .json(body)
+        .send()
+        .await?;
+    json_response(response, status, definition).await
+}
+
+pub(crate) async fn tool_post(
+    client: &RunningService<RoleClient, ClientConfig>,
+    tool: &'static str,
+    arguments: Value,
+    definition: &str,
+) -> Result<Value> {
+    let arguments = arguments
+        .as_object()
+        .context("Expected tool arguments")?
+        .clone();
+    let result = client
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+        .await?;
+    let is_error = definition == "Error";
+    assert_eq!(result.is_error, Some(is_error));
+    let [block] = result.content.as_slice() else {
+        anyhow::bail!("Expected one content block for {tool}");
+    };
+    let text = &block.as_text().context("Missing tool text content")?.text;
+    let body: Value = serde_json::from_str(text)?;
+    validate(definition, &body)?;
+    if is_error {
+        assert!(result.structured_content.is_none());
+    } else {
+        assert_eq!(result.structured_content.as_ref(), Some(&body));
+    }
+    Ok(body)
+}
+
+pub(crate) async fn tool_schemas(
+    client: &RunningService<RoleClient, ClientConfig>,
+    name: &str,
+) -> Result<(jsonschema::Validator, jsonschema::Validator)> {
+    let tools = client.list_all_tools().await?;
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .with_context(|| format!("Missing {name} tool"))?;
+    let output = tool
+        .output_schema
+        .as_deref()
+        .context("Missing tool output schema")?;
+    let validator = |schema: &rmcp::model::JsonObject| {
+        jsonschema::draft202012::new(&json!(schema)).map_err(|error| anyhow::anyhow!("{error}"))
+    };
+    Ok((validator(&tool.input_schema)?, validator(output)?))
 }
