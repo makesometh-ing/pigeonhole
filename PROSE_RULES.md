@@ -52,6 +52,7 @@ Other forms of the same fault:
 - "As discussed, ..." or "as the brief requires" when the document contains no discussion or brief.
 - "X was considered and set aside" when the document never introduced X.
 - "This is not a ..." or "Unlike the old design, ..." when no reader expected it.
+- "A poll changes nothing", or "Marking is the only way a receipt moves forward", when the document never says that a poll could change a receipt. Describe what a poll does instead.
 
 To fix such a sentence, delete it, or state the positive fact the reader needs. Test each sentence: does it point to a text, discussion, or option that this document does not present? If yes, it is banned.
 

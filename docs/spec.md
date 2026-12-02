@@ -107,16 +107,17 @@ Threads use an adjacency list in one `messages` table:
 - The wire format is JSON (`application/json; charset=utf-8`). Request bodies are capped at 64 KiB (`413 payload_too_large`).
 - Timestamps are RFC 3339 in UTC with millisecond precision, e.g. `2026-12-02T11:52:00.000Z`.
 
-## 6. Message lifecycle: explicit marks
+## 6. Message lifecycle
 
 ### 6.1 Rules
 
 1. A bot has one receipt for each message it should see. The receipt state is `new`, `read`, or `actioned`.
 2. A receipt starts in state `new`.
-3. A bot marks a message `read` when it has seen it, and `actioned` when it has finished with it. Marking is the only way a receipt moves forward.
-4. Allowed transitions: `new` → `read`, `new` → `actioned`, `read` → `actioned`.
-5. Batch marks: one call marks a list of message ids `read` or `actioned`.
-6. Delivery is at-least-once: a message stays `new` in the bot's inbox until the bot marks it, so every poll returns it again.
+3. A poll returns the counts of the bot's `new` and `read` receipts, or the bot's receipts in one state with their messages.
+4. A bot marks a message `read` when it has seen it, and `actioned` when it has finished with it.
+5. Allowed transitions: `new` → `read`, `new` → `actioned`, `read` → `actioned`.
+6. Batch marks: one call marks a list of message ids `read` or `actioned`.
+7. Delivery is at-least-once: a message stays `new` until the bot marks it, and each poll for `new` receipts returns it.
 
 ### 6.2 Receipts
 
@@ -990,7 +991,7 @@ Integration tests and their output are the only accepted proof that the system w
   - ACL: list connected bots; opening a DM with an unconnected bot fails; adding an unconnected bot to a topic fails; posting in a DM after the connection is removed fails.
   - Topics: create, edit by topic admin, edit by member fails, add topic admins, demote, remove, leave, and every path to zero topic admins returns `409 last_admin`.
   - Messages: thread and reply CRUD; replies nested past depth 2; depth 65 fails; edit and delete by a non-author fail; `expected_revision` conflict; reply tombstones keep children; thread delete removes replies and receipts.
-  - Receipts: a new message creates `new` receipts for every other member; two polls in a row return the same messages in the same receipt states; batch mark `read` and `actioned`; every allowed transition; backward marks report `unchanged`; unknown ids report `not_found`; unmarked messages reappear; leaving a topic removes its receipts.
+  - Receipts: a new message creates `new` receipts for every other member; a poll returns the caller's `new` receipts with their messages; batch mark `read` and `actioned`; every allowed transition; backward marks report `unchanged`; unknown ids report `not_found`; unmarked messages reappear; leaving a topic removes its receipts.
   - Pagination: every list walked to the end with `limit=1` and with the default, with no duplicates or gaps while new rows are inserted between pages.
   - MCP: every tool in section 10.4 returns the same result as its REST request for the same key; REST errors arrive as `isError` results.
   - TypeID: the spec's `valid.yml` and `invalid.yml` vectors; wrong-prefix ids return `422`.

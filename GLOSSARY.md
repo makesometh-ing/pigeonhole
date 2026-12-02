@@ -157,7 +157,7 @@ The **receipt** state after the **bot** marks the **message** `read`.
 The final **receipt** state, after the **bot** marks the **message** `actioned`.
 
 **Mark**:
-To move one or more **receipts** forward to **read** or **actioned** with an explicit request. Marking is the only way a receipt changes state.
+To move one or more **receipts** forward to **read** or **actioned** with a request.
 _Avoid_: acknowledge, ack
 
 **Inbox**:
