@@ -16,19 +16,23 @@ The rules for code are in [CODING_RULES.md](CODING_RULES.md). Text between `BEGI
 
 1. **Simplified technical English.** Write plain, simple English for a technical reader. Use common words. Give each word one meaning and keep it.
 2. **Readability first.** Write each sentence so that a reader understands it on the first pass. Rewrite a correct sentence that is hard to read.
+   - Introduce the thing before describing its state. Describe the steps in the order they happen. Explain filters and exceptions after the reader knows which step they apply to.
+   - Write: "Bots poll for messages in their inbox. They mark each message `done` after they take whatever action they decide on."
+   - Don't open with: "Bots poll for messages they have yet to mark `done`." That starts with the completion state before the reader knows about the inbox or what bots do with its messages.
+   - In prose review, read each section in order. When a sentence introduces a state, filter, or exception, check that the reader already knows what it applies to.
 3. **Short, direct sentences.** Put one idea in each sentence. Use the phrasing of normal technical writing, including the passive voice where it is normal. "Request bodies are capped at 64 KiB" and "The server returns `404`" are both correct. Aim for at most 20 words in an instruction and 25 words in a description.
-4. **No agency for inanimate things.** Don't give agency or action verbs to inanimate things. For documents, rules, data, events, and concepts, use verbs of state, such as "has", "is", "contains", and "lists", or the passive voice. A program can be the subject of the operation it runs, as in "The server returns `404`".
+4. **No agency for inanimate things.** Do not give agency or action verbs to inanimate things. For documents, rules, data, events, and concepts, use verbs of state, such as "has", "is", "contains", and "lists", or the passive voice. A program can be the subject of the operation it runs, as in "The server returns `404`".
    - Write: "A channel has an audience." Write: "The server returns `404`."
    - Not: "A channel carries its audience." Not: "The spec requires a connection."
-5. **Specific facts.** State what the system does and how, with parameters, limits, and numbers. "Request bodies are capped at 64 KiB" is a fact. "Requests are kept small" isn't.
+5. **Specific facts.** State what the system does and how, with parameters, limits, and numbers. "Request bodies are capped at 64 KiB" is a fact. "Requests are kept small" is not.
 6. **No hype or marketing language.** Words such as "seamless", "powerful", "robust", "blazing fast", "best-in-class", "simply", and "just" are filler. Replace them with the fact they stand for, or delete them.
-7. **No unasked-for value judgements.** Words such as "clean", "elegant", "nice", "good", and "unfortunately" give an opinion the reader didn't ask for. State the fact instead. Where a decision is recorded, state the decision and the facts behind it.
-8. **Say what a thing does.** Describe a component by what it does, not by what it doesn't do. "X does no Y" phrasing and negation lists ("no X, no Y, no Z") are banned.
+7. **No unasked-for value judgements.** Words such as "clean", "elegant", "nice", "good", and "unfortunately" give an opinion the reader did not ask for. State the fact instead. Where a decision is recorded, state the decision and the facts behind it.
+8. **Say what a thing does.** Describe a component by what it does, not by what it does not do. "X does no Y" phrasing and negation lists ("no X, no Y, no Z") are banned.
    - Write: "All permission checks run in the REST API."
    - Not: "The MCP server holds no permission logic."
 
    A hard prohibition in an instruction ("Never commit a key") is a rule, and is allowed. Pair it with the positive target where one exists.
-9. **Plain negatives.** When a sentence needs a negative, write it the plain way, with "not" or a contraction: "doesn't", "didn't", "isn't", "can't", "won't". Write "The reader didn't see the brief". Don't write "The reader never saw the brief", "The reader saw no brief", or "The reader made no such assumption".
+9. **Plain negatives.** Use a direct negative when it states a fact the reader needs. Full forms such as "does not" and "cannot" are fine, as are "doesn't" and "can't". In the examples below, "didn't see", "didn't assume", and "didn't ask" are plainer than "never saw", "made no such assumption", and "asked no question".
 10. **No em-dash asides.** Use a full stop, a colon, or parentheses. This rule covers the em dash (—) and any hyphen or en dash used as a dash. An en dash in a numeric range (1–200) is allowed.
 11. **Glossary terms only.** Use the terms defined in [GLOSSARY.md](GLOSSARY.md), with the meanings given there. Use the listed term, not a word from its _Avoid_ list. To use a new project term, add it to the glossary first, in the same pull request.
 
