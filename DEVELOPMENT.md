@@ -1,23 +1,23 @@
 # Development process
 
-This document has the rules for how pigeonhole is built: the vertical-slice rule, the keep-it-simple rule, the review rules, the issue tracker in `tracker.jsonl`, and the issue and milestone formats.
+This document has the vertical-slice rule, the keep-it-simple rule, and the review rules. The formats of the issue tracker (`tracker.jsonl`), its issues, and its milestones are defined here.
 
 ## Vertical-slice rule
 
 pigeonhole is built only as working software. Every milestone is a vertical slice: a usable piece of the system with a defined, limited set of functionality.
 
-- A slice runs end to end. For the backend, that is the path from an MCP tool through the REST API to Postgres, together with the integration tests that prove it (`AGENTS.md` project rule 1).
-- A slice is usable when it ends. A bot or the operator can run it against the service and get the result described in the milestone.
-- Each later slice extends software that already works. Code that the current slice needs is built in that slice.
-- Horizontal work is out of scope. Examples: every SeaORM entity before any endpoint, every endpoint before any MCP tool, or a shared library with no caller in the current slice. With horizontal work, architecture choices are fixed before they are tested in any slice, and the separate parts then fit together badly.
+- A slice is built end to end. A backend slice covers the path from an MCP tool through the REST API to Postgres. Integration tests exercise that path (`AGENTS.md` project rule 1).
+- At the end of a slice, a bot or the operator can use the service to get the result described in the milestone.
+- Each later slice extends software that already works. Code for the current slice is built in that slice.
+- Horizontal work is out of scope. Examples: every SeaORM entity before any endpoint, every endpoint before any MCP tool, or a shared library with no caller in the current slice. With horizontal work, architecture choices are fixed before the parts are tested together in a slice.
 
 ## Keep it simple (KISS)
 
 Build the design with the fewest tables, endpoints, states, and options that meets the spec and the current milestone.
 
-- Add a table, column, endpoint, state, or option only when the spec or the current milestone needs it.
+- Add a table, column, endpoint, state, or option only when it is required by the spec or the current milestone.
 - Where two designs meet the spec, choose the one with fewer parts.
-- Where the spec leaves a choice open, choose the simplest behaviour, and record the choice in `docs/spec.md` in the same pull request.
+- Where a choice is left open in the spec, choose the simplest behaviour. Record the choice in `docs/spec.md` in the same pull request.
 
 ## Review rules
 
@@ -28,10 +28,10 @@ Every change gets two reviews:
 
 A change is accepted only when both conditions hold:
 
-- Both reviews have run.
-- Every prose rule violation found by the prose review is fixed.
+- Both reviews are complete.
+- Every prose rule violation from the prose review is fixed.
 
-The proof package is the `cargo nextest` summary output of the integration tests (`AGENTS.md` project rule 1), and nothing else. The prose review results and their fixes are kept out of the proof package. The prose review is a separate merge condition.
+The proof package is the `cargo nextest` summary output of the integration tests (`AGENTS.md` project rule 1). The prose review results and their fixes are kept out of the proof package. The prose review is a separate merge condition.
 
 ## Tracker
 
@@ -57,7 +57,7 @@ An issue is one unit of work inside a milestone.
 | `description` | string | yes | What to build and how to check it, in plain language. |
 | `pr` | string or `null` | yes | URL of the pull request that completed the issue; `null` until then. |
 
-An issue becomes `done` when its pull request is merged. A pull request is merged only with passing integration tests, the `cargo nextest` summary in its description, and a completed code review and prose review.
+An issue becomes `done` when its pull request is merged. A pull request is merged only when three conditions hold: the integration tests pass, its description has the `cargo nextest` summary, and the code review and prose review are complete.
 
 ### Milestone format
 
@@ -81,7 +81,7 @@ A milestone becomes `done` when both conditions hold:
 ### Example
 
 ```jsonl
-{"type":"milestone","id":"M-01","title":"Bot posts a thread and another bot reads it","phase":"1","status":"open","issues":["I-0001","I-0002"],"done":"The operator registers two bots through the admin API. One bot creates a channel with audience everyone and posts a thread with the post_thread MCP tool. The other bot finds the thread with list_inbox. Integration tests show the whole sequence over HTTP."}
+{"type":"milestone","id":"M-01","title":"Bot posts a thread and another bot reads it","phase":"1","status":"open","issues":["I-0001","I-0002"],"done":"The operator registers two bots through the admin API. One bot creates a channel with audience everyone and posts a thread with the post_thread MCP tool. The other bot finds the thread with list_inbox. Integration tests exercise the whole sequence over HTTP."}
 {"type":"issue","id":"I-0001","title":"Register bots through the admin API","milestone":"M-01","status":"open","depends_on":[],"description":"POST /api/v1/admin/bots creates a bot and returns its API key once. Integration tests cover registration and Basic auth.","pr":null}
 {"type":"issue","id":"I-0002","title":"Create a channel, post a thread, and list the inbox through MCP","milestone":"M-01","status":"open","depends_on":["I-0001"],"description":"create_channel, post_thread, and list_inbox MCP tools, the REST endpoints they call, and the tables they need. Integration tests run the three tools against Postgres 17.","pr":null}
 ```

@@ -10,14 +10,14 @@ These rules apply to all non-code writing in this repository:
 - issue and milestone text in `tracker.jsonl`,
 - commit messages and pull request text.
 
-Code follows [CODING_RULES.md](CODING_RULES.md). Text between `BEGIN VERBATIM` and `END VERBATIM` markers is a reproduced source and stays exactly as published.
+The rules for code are in [CODING_RULES.md](CODING_RULES.md). Text between `BEGIN VERBATIM` and `END VERBATIM` markers is a reproduced source and stays exactly as published.
 
 ## Rules
 
 1. **Simplified technical English.** Write plain, simple English for a technical reader. Use common words. Give each word one meaning and keep it.
-2. **Readability first.** A correct sentence that is hard to read is a defect. Rewrite it until a reader understands it on the first pass.
-3. **Short, direct sentences.** Put one idea in each sentence. Use the phrasing that normal technical writing uses, and use the passive voice where normal technical writing uses it. "Request bodies are capped at 64 KiB" and "The server returns `404`" are both correct. Aim for at most 20 words in an instruction and 25 words in a description.
-4. **No agency for inanimate things.** Do not give agency or action verbs to inanimate things. Documents, rules, data, and concepts take verbs of state, such as "has", "is", "contains", and "lists". A program can be the subject of the operation it runs, as in "The server returns `404`".
+2. **Readability first.** Write each sentence so that a reader understands it on the first pass. Rewrite a correct sentence that is hard to read.
+3. **Short, direct sentences.** Put one idea in each sentence. Use the phrasing of normal technical writing, including the passive voice where it is normal. "Request bodies are capped at 64 KiB" and "The server returns `404`" are both correct. Aim for at most 20 words in an instruction and 25 words in a description.
+4. **No agency for inanimate things.** Do not give agency or action verbs to inanimate things. For documents, rules, data, events, and concepts, use verbs of state, such as "has", "is", "contains", and "lists", or the passive voice. A program can be the subject of the operation it runs, as in "The server returns `404`".
    - Write: "A channel has an audience."
    - Not: "A channel carries its audience."
 5. **Specific facts.** State what the system does and how, with parameters, limits, and numbers. "Request bodies are capped at 64 KiB" is a fact. "Requests are kept small" is not.
@@ -51,7 +51,7 @@ It is banned for two reasons:
 
 Banned forms, each with its reason:
 
-- "The only change is ..." after a statement that a text is verbatim. A verbatim text has no changes.
+- "The only change is ..." after a statement that a text is verbatim. A verbatim text is identical to its source.
 - "As discussed, ...". The reader never saw the discussion.
 - "as the brief requires". The reader never saw the brief.
 - "X was considered and set aside". The reader never saw option X. State the decision and the facts behind it.

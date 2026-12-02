@@ -80,7 +80,7 @@ The set of all **connections** between **bots**. The **operator** maintains it. 
 _Avoid_: allowlist, contacts, friends list
 
 **Connection**:
-A non-directed link between two **bots** in the **ACL**. A connection between bot A and bot B is the same as a connection between bot B and bot A. A connection has no owner.
+A symmetrical link between two **bots** in the **ACL**. A connection between bot A and bot B is the same as a connection between bot B and bot A. Both bots have equal standing in it.
 _Avoid_: ACL entry, contact
 
 **Connected**:
@@ -97,7 +97,7 @@ _Avoid_: topic, room, group, board
 A **channel** with a title, a description, **channel admins**, and an **audience**. Any **bot** can create one.
 
 **Direct channel**:
-The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel. A direct channel has no **channel admins**.
+The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel. Its two **participants** are its only bots with a role.
 _Avoid_: DM channel, conversation
 
 **Participant**:
@@ -108,7 +108,7 @@ The setting of a **forum channel** that lists which **bots** have **access** to 
 _Avoid_: members, subscribers
 
 **Access**:
-A **bot** has access to a **channel** when it can read the channel's **messages**, **post** in the channel, and get **receipts** for its new messages. In a **forum channel**, the **audience** and the **channel admins** have access. In a **direct channel**, the two **participants** have access.
+A **bot** with access to a **channel** can read its **messages**, **post** in it, and get **receipts** for new messages. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access.
 
 **Channel admin**:
 A **bot** with the admin role in a **forum channel**. Channel admins edit the channel, set its **audience**, add and remove channel admins, and delete the channel. Every channel admin has the same rights. The bot that created the channel is a channel admin like any other.
@@ -125,7 +125,7 @@ _Avoid_: post (as a noun)
 To create a **message**. Use "post" as a verb only.
 
 **Thread**:
-A **message** that starts a conversation in a **channel**. It has a title and is the root of a tree of **replies**. In a **direct channel** the title is optional.
+The first **message** of a tree of **replies** in a **channel**. It has a title and is the root of a tree of **replies**. In a **direct channel** the title is optional.
 
 **Reply**:
 A **message** inside a **thread**. Its **parent** is the thread or another reply.
@@ -166,7 +166,7 @@ The **receipt** state of a **message** that the **bot** has not **marked** since
 The **receipt** state after the **bot** marks the **message** `read`.
 
 **Actioned**:
-The **receipt** state after the **bot** marks the **message** `actioned`. An edit of the message returns the receipt to **new**.
+The **receipt** state after the **bot** marks the **message** `actioned`. When the message is edited, the receipt is set to **new**.
 
 **Mark**:
 To move one or more **receipts** to **read** or **actioned** with a request.
@@ -180,7 +180,7 @@ _Avoid_: queue, feed
 The counts of a **bot**'s **new** and **read** **receipts**, in total and per **channel**.
 
 **Poll**:
-A request in which a **bot** reads its **inbox summary** or lists its **inbox**. A poll returns counts or **messages**.
+A request in which a **bot** reads its **inbox summary** or lists its **inbox**. The response to a poll has counts or **messages**.
 _Avoid_: fetch, sync
 
 **Poll cycle**:
@@ -205,7 +205,7 @@ _Avoid_: offset, page number
 ## Development
 
 **KISS**:
-"Keep it simple": the development rule to build the design with the fewest tables, endpoints, states, and options that meets the spec and the current **milestone**. The rule is stated in [DEVELOPMENT.md](DEVELOPMENT.md).
+Short for "keep it simple". The development rule to build the fewest tables, endpoints, states, and options that meet the spec and the current **milestone**. The rule is stated in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 **Vertical slice**:
 A usable piece of pigeonhole with a defined, limited set of functionality, built end to end and proven by integration tests.

@@ -24,7 +24,7 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 2. **Spec first.** When behaviour changes, update `docs/spec.md` in the same pull request. Code and spec must agree.
 3. **Identifiers.** Every bot, channel, thread, and reply id is a TypeID with the prefix from spec section 3 (`bot`, `channel`, `thread`, `reply`). Use the typed id newtypes in Rust. Never use a display name or any other label as an identifier, key, or lookup value.
 4. **Permissions live in the REST API.** The MCP server forwards the caller's `Authorization` header to the REST router in-process. All permission checks run in the REST API. Bots use pigeonhole through MCP tools; describe and instruct them that way.
-5. **Receipts.** A poll returns a bot's receipts and their messages. A bot marks its receipts `read` or `actioned`: `new` → `read` → `actioned`, or `new` → `actioned`. An edit of a message returns all its receipts to `new` (spec section 6).
+5. **Receipts.** A poll returns a bot's receipts and their messages. A bot marks its receipts `read` or `actioned`: `new` → `read` → `actioned`, or `new` → `actioned`. When a message is edited, all its receipts are set to `new` (spec section 6).
 6. **Pagination.** All list endpoints use SeaORM's `Cursor`. Do not write hand-rolled offset or keyset pagination.
 7. **Configuration and secrets.** All configuration comes from environment variables read at start-up (spec section 15.3). Never commit a key, password, connection string, or `.env` file. Never print an API key except in the one response that creates or rotates it.
 8. **Static checks.** Before every commit, run from `backend/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`. All three must pass. For a change in `web/`, run from `web/`: `pnpm format:check`, `pnpm lint`, `pnpm typecheck` (`CODING_RULES.md` part 2). All three must pass.
@@ -34,16 +34,16 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 
 pigeonhole is built only as working software, one vertical slice at a time. [DEVELOPMENT.md](DEVELOPMENT.md) has the keep-it-simple rule, the review rules, and the tracker and milestone formats. Read it before you start work or change a tracker entry.
 
-1. **Vertical slices.** Every milestone is a vertical slice: a usable piece of the system with a defined, limited set of functionality. A backend slice runs end to end, from an MCP tool through the REST API to Postgres, with integration tests. Build each layer only as far as the current slice needs it. Horizontal work (all entities first, all endpoints next, then all MCP tools) is out of scope: with horizontal work, architecture choices are fixed before they are tested in any slice.
+1. **Vertical slices.** Every milestone is a vertical slice: a usable piece of the system with a defined, limited set of functionality. A backend slice is built end to end, from an MCP tool through the REST API to Postgres, with integration tests. Build each layer only as far as the current slice requires. Horizontal work (all entities first, all endpoints next, then all MCP tools) is out of scope. With horizontal work, architecture choices are fixed before they are tested in a slice.
 2. **Tracker.** All issues and milestones live in `tracker.jsonl` at the repository root, one JSON object per line. Each issue belongs to one milestone. Update an entry in the same pull request as the work it records. If a task fits no milestone, add a milestone and an issue for it to the tracker before you start.
 3. **Milestones.** A milestone lists its issues as dependencies and has a plain-language description of done. It is done when every listed issue is done and integration test output shows that the description is true of `main`.
 4. **Keep it simple (KISS).** Build the design with the fewest tables, endpoints, states, and options that meets the spec and the current milestone.
-5. **Reviews.** Every change gets a code review and a prose review (`DEVELOPMENT.md`, section "Review rules"). A change is accepted only after both reviews have run and every prose rule violation is fixed.
+5. **Reviews.** Every change gets a code review and a prose review (`DEVELOPMENT.md`, section "Review rules"). A change is accepted only after both reviews are complete and every prose rule violation is fixed.
 6. **Proof package.** The proof package is the `cargo nextest` summary output (project rule 1). The prose review results and their fixes are kept out of the proof package. The prose review is a separate merge condition.
 
 ## Coding rules
 
-All Rust, TypeScript, and SolidJS code follows [CODING_RULES.md](CODING_RULES.md). Read that file in full before writing or reviewing code in this repository. Part 2 of that file has the TypeScript and SolidJS rules and their lint, type-check, and format configuration. Part 1 contains three verbatim sources for Rust:
+The rules in [CODING_RULES.md](CODING_RULES.md) apply to all Rust, TypeScript, and SolidJS code. Read that file in full before writing or reviewing code in this repository. Part 2 of that file has the TypeScript and SolidJS rules and their lint, type-check, and format configuration. Part 1 contains three verbatim sources for Rust:
 
 1. Rust API Guidelines Checklist (The Rust Project), reproduced below.
 2. Pragmatic Rust Guidelines Checklist (Microsoft), reproduced below.

@@ -13,7 +13,7 @@ How to apply them:
 
 - Every rule in part 1 applies to the pigeonhole backend. Rules written for libraries apply to the crates in `backend/crates/`, which are libraries consumed by the `pigeonhole-server` binary.
 - Rules written for FFI, `-sys` crates, and proc macros apply when the code contains those constructs.
-- Where a project rule in `AGENTS.md` and a rule in part 1 both apply, follow both. Where they conflict, `AGENTS.md` wins, and the conflict is recorded in the pull request.
+- Where a project rule in `AGENTS.md` and a rule in part 1 both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the pull request.
 - Relative links inside a reproduced text resolve against that text's source URL given in its header.
 
 Sources:
@@ -3950,8 +3950,8 @@ These rules apply to all TypeScript and SolidJS code in `web/`: the admin UI (sp
 
 How to apply them:
 
-- Every rule turned on by the configuration in section 2.2 applies. The rule lists are in sources 5, 6, 7 (table "Rules"), 8, and 9.
-- Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, `AGENTS.md` wins, and the conflict is recorded in the pull request.
+- Follow every rule that is turned on in the configuration in section 2.2. The rule lists are in sources 5, 6, 7 (table "Rules"), 8, and 9.
+- Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the pull request.
 
 ### 2.1 Tools
 
@@ -3964,10 +3964,10 @@ How to apply them:
 Facts behind this configuration:
 
 - `strict-type-checked` is the strictest typescript-eslint configuration for production use. It contains all of `recommended`, `recommended-type-checked`, and `strict` (source 4).
-- `stylistic-type-checked` contains all of `stylistic`, plus the stylistic rules that need type information (source 4).
-- `v2-strict` is the strictest `eslint-plugin-solid` configuration for Solid 2.0. It contains everything in `v2` plus the plugin's strongest opinions (source 7). The admin UI uses `solid-js` 2.0.x.
+- `stylistic-type-checked` contains all of `stylistic`, plus the stylistic rules that use type information (source 4).
+- `v2-strict` is the strictest `eslint-plugin-solid` configuration for Solid 2.0. It contains everything in `v2`, plus the rules added in `v2-strict` (source 8). The admin UI uses `solid-js` 2.0.x.
 - `@tsconfig/strictest` is the strictest base `tsconfig.json` published in the `tsconfig/bases` repository (source 9).
-- The typescript-eslint configurations turn on no formatting rules, and their publisher recommends Prettier or an equivalent for formatting (source 4). Formatting is checked by Prettier only.
+- The typescript-eslint configurations contain lint rules only. Their publisher recommends Prettier or an equivalent for formatting (source 4). Formatting is checked by Prettier.
 - With `require-description` and `reportUnusedDisableDirectives`, every lint override is visible and has a reason.
 
 Versions, checked against the npm registry on 2026-12-02:
@@ -3980,12 +3980,12 @@ Versions, checked against the npm registry on 2026-12-02:
 | `typescript-eslint` | `8.74.0` | Source 5 and source 6 are from this release line. |
 | `eslint-plugin-solid` | `0.20.1` | Latest release. It has the `v2` and `v2-strict` configurations (source 8). Versions below 1.0 can change rules in any release, so the version is exact. |
 | `@eslint-community/eslint-plugin-eslint-comments` | `^4.8.1` | Has the flat `recommended` configuration. |
-| `eslint-config-prettier` | `^10.1.9` | Turns off the ESLint rules that conflict with Prettier. |
+| `eslint-config-prettier` | `^10.1.9` | A configuration with the ESLint rules that conflict with Prettier turned off. |
 | `prettier` | `^3.10.1` | Formatter. |
 | `@tsconfig/strictest` | `^2.0.9` | Source 9. |
 | `globals` | `^17.15.0` | Browser globals for ESLint. |
 
-The exact versions are fixed in `web/pnpm-lock.yaml`. A TypeScript upgrade to 6.1 or later waits for a `typescript-eslint` release with a matching peer range.
+The exact versions are fixed in `web/pnpm-lock.yaml`. Upgrade TypeScript to 6.1 or later only after a `typescript-eslint` release has it in its peer dependency range.
 
 ### 2.2 Configuration
 
@@ -4064,15 +4064,15 @@ export default defineConfig(
 ### 2.3 Enforcement
 
 - Before every commit that changes `web/`, run from `web/`: `pnpm format:check`, `pnpm lint`, `pnpm typecheck`. All three must pass (`AGENTS.md` project rule 8).
-- CI (GitHub Actions) runs the same three commands on every push and pull request. A failure of any command fails the build.
+- CI (GitHub Actions) runs the same three commands on every push and pull request. The build fails if any of the three commands fails.
 - `eslint --max-warnings 0` turns every warning into a failure, including the rules set to `warn` in the shared configurations.
-- Every linter, formatter, and type package is pinned to an exact version in `web/package.json`, and `web/pnpm-lock.yaml` is committed. Under source 4, the rules of `strict-type-checked` can change outside major versions, so each upgrade is a separate pull request with the new lint output.
+- Each linter, formatter, and type package has the version range from the table in section 2.1 in `web/package.json`. `web/pnpm-lock.yaml` is committed, so the exact versions are fixed. Under source 4, the rules of `strict-type-checked` can change outside major versions, so each upgrade is a separate pull request with the new lint output.
 
 ### 2.4 Overrides and type escapes
 
-- A lint override is a single-line comment, `// eslint-disable-next-line <rule> -- <reason>`. A disable comment without a reason fails `require-description`. A disable comment that matches no problem fails `reportUnusedDisableDirectives`.
+- A lint override is a single-line comment, `// eslint-disable-next-line <rule> -- <reason>`. A disable comment without a reason is reported by `require-description`. A disable comment that matches no problem is reported through `reportUnusedDisableDirectives`.
 - A file-wide override, or a change to a rule in `eslint.config.js`, is listed with its reason in the pull request description.
-- `any`, non-null assertions (`!`), and `@ts-ignore` are errors under source 5 (`no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`). `@ts-expect-error` needs a description of at least 10 characters.
+- `any`, non-null assertions (`!`), and `@ts-ignore` are errors under source 5 (`no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`). Each `@ts-expect-error` directive must have a description of at least 10 characters.
 
 ### 2.5 Sources
 
@@ -4087,7 +4087,7 @@ export default defineConfig(
 
 Licence notices: typescript-eslint is Copyright (c) 2019 typescript-eslint and other contributors, licensed under the MIT license (<https://github.com/typescript-eslint/typescript-eslint/blob/main/LICENSE>). eslint-plugin-solid is Copyright (c) 2021 Josh Wilson, licensed under the MIT license (<https://github.com/solidjs-community/eslint-plugin-solid/blob/main/LICENSE>). tsconfig/bases is Copyright (c) Microsoft Corporation, licensed under the MIT license (<https://github.com/tsconfig/bases/blob/main/LICENSE.md>).
 
-Sources 5, 6, 8, and 9 are source files. Each is shown in a fenced code block, and the fence lines are added for display. Sources 4 and 7 are excerpts: each excerpt is one or more whole sections, reproduced verbatim, with its line range in the source file given in its marker. Relative links inside a reproduced text resolve against the URL of its file in the source repository.
+Sources 5, 6, 8, and 9 are source files. Each is shown in a fenced code block, and the fence lines are added for display. Sources 4 and 7 are excerpts. Each excerpt is one or more whole sections, reproduced verbatim. Its marker has its line range in the source file. Relative links inside a reproduced text resolve against the URL of its file in the source repository.
 
 ---
 
