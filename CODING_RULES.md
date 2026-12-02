@@ -3946,7 +3946,7 @@ Relative links in source 3 resolve against <https://microsoft.github.io/rust-gui
 
 ## Part 2: TypeScript and SolidJS
 
-These rules apply to all TypeScript and SolidJS code in `web/`: the admin UI (spec section 13) and any TypeScript in the prototypes in `web/prototypes/`. The tools, their configuration, and the enforcement are set in sections 2.1 to 2.4. Sources 4 to 9 below are reproduced verbatim. They contain the rule sets turned on by the configuration.
+These rules apply to all TypeScript and SolidJS code in `web/`: the admin UI (spec section 13). The tools, their configuration, and the enforcement are set in sections 2.1 to 2.4. Sources 4 to 9 below are reproduced verbatim. They contain the rule sets turned on by the configuration.
 
 How to apply them:
 
@@ -4008,7 +4008,7 @@ The exact versions are fixed in `web/pnpm-lock.yaml`. Upgrade TypeScript to 6.1 
     "types": ["vite/client"],
     "noEmit": true
   },
-  "include": ["src", "prototypes", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"]
 }
 ```
 

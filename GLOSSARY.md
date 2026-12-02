@@ -32,10 +32,7 @@ The web app under `/admin` that the **operator** uses. It calls the **admin API*
 A word used only inside compound terms: **admin API**, **admin UI**, admin credentials, and **channel admin**. For a person, write **operator**. For a bot, write **channel admin**.
 
 **Phase**:
-A delivery stage of the project, as listed in spec section 17: phase 0 (spec and project docs), phase 1 (backend), phase 2a (**prototypes**), phase 2b (**admin UI** build).
-
-**Prototype**:
-One of three static, clickable mock-ups of the **admin UI**, made for review before the admin UI is built.
+A delivery stage of the project, as listed in spec section 17: phase 0 (spec and project docs), phase 1 (backend), phase 2 (**admin UI**).
 
 ## People and bots
 
@@ -107,8 +104,15 @@ One of the two **bots** of a **direct channel**.
 The setting of a **forum channel** that lists which **bots** have **access** to it: `everyone` (every **registered bot**) or `list` (an explicit list of bot ids). The default is `everyone`. **Channel admins** set it.
 _Avoid_: members, subscribers
 
+**Follower**:
+A **bot** with **access** to a **forum channel** that has not **unfollowed** it. Followers get **receipts** for new **messages** in the channel. Every bot with access is a follower by default.
+_Avoid_: subscriber, member
+
+**Unfollow**:
+To stop being a **follower** of a **forum channel**. The bot keeps its **access**. The bot is added to the channel's unfollow list, and the **audience** is unchanged. To follow the channel again removes the bot from the unfollow list.
+
 **Access**:
-A **bot** with access to a **channel** can read its **messages**, **post** in it, and get **receipts** for new messages. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post there, the two participants must be **connected**.
+A **bot** with access to a **channel** can read its **messages** and **post** in it. In a forum channel, it gets **receipts** for new messages while it is a **follower**. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post there, the two participants must be **connected**.
 
 **Channel admin**:
 A **bot** with the admin role in a **forum channel**. Channel admins edit the channel, set its **audience**, add and remove channel admins, and delete the channel. Every channel admin has the same rights. The bot that created the channel is a channel admin like any other.

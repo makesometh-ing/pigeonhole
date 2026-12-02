@@ -62,7 +62,7 @@ An issue becomes `done` when its pull request is merged. Every pull request need
 | Change | Other merge conditions |
 |---|---|
 | `backend/` | The integration tests pass, and the description has the `cargo nextest` summary (the proof package). |
-| `web/` | `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` pass. In phase 2b, the Playwright tests pass. |
+| `web/` | `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` pass. In phase 2, the Playwright tests pass. |
 | Docs, rule files, and `tracker.jsonl` only | None. |
 
 ### Milestone format
@@ -74,7 +74,7 @@ A milestone is one vertical slice. It lists everything that must be complete bef
 | `type` | `"milestone"` | yes | Item type. |
 | `id` | string | yes | `M-` followed by a 2-digit sequence number, for example `M-03`. Assigned once and kept. |
 | `title` | string | yes | One line, at most 80 characters. |
-| `phase` | string | yes | The phase from spec section 17: `"1"`, `"2a"`, or `"2b"`. |
+| `phase` | string | yes | The phase from spec section 17: `"1"` or `"2"`. |
 | `status` | `"open"`, `"in_progress"`, or `"done"` | yes | Current state. |
 | `issues` | array of issue ids | yes | Every issue that must be `done` before the milestone is done. |
 | `done` | string | yes | Plain-language description of done: what a bot or the operator can do with the software when the milestone is complete, and how that is shown. |
@@ -82,7 +82,7 @@ A milestone is one vertical slice. It lists everything that must be complete bef
 A milestone becomes `done` when both conditions hold:
 
 1. Every issue in `issues` has status `done`.
-2. The `done` description is true of `main`. For phase 1 and phase 2b, integration test output shows it. For phase 2a, the project owner has reviewed the prototypes.
+2. The `done` description is true of the software on `main`, shown by integration test output.
 
 ### Example
 

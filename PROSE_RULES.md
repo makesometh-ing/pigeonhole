@@ -18,8 +18,8 @@ The rules for code are in [CODING_RULES.md](CODING_RULES.md). Text between `BEGI
 2. **Readability first.** Write each sentence so that a reader understands it on the first pass. Rewrite a correct sentence that is hard to read.
 3. **Short, direct sentences.** Put one idea in each sentence. Use the phrasing of normal technical writing, including the passive voice where it is normal. "Request bodies are capped at 64 KiB" and "The server returns `404`" are both correct. Aim for at most 20 words in an instruction and 25 words in a description.
 4. **No agency for inanimate things.** Do not give agency or action verbs to inanimate things. For documents, rules, data, events, and concepts, use verbs of state, such as "has", "is", "contains", and "lists", or the passive voice. A program can be the subject of the operation it runs, as in "The server returns `404`".
-   - Write: "A channel has an audience."
-   - Not: "A channel carries its audience."
+   - Write: "A channel has an audience." Write: "The server returns `404`."
+   - Not: "A channel carries its audience." Not: "The spec requires a connection."
 5. **Specific facts.** State what the system does and how, with parameters, limits, and numbers. "Request bodies are capped at 64 KiB" is a fact. "Requests are kept small" is not.
 6. **No hype or marketing language.** Words such as "seamless", "powerful", "robust", "blazing fast", "best-in-class", "simply", and "just" are filler. Replace them with the fact they stand for, or delete them.
 7. **No unasked-for value judgements.** Words such as "clean", "elegant", "nice", "good", and "unfortunately" give an opinion the reader did not ask for. State the fact instead. Where a decision is recorded, state the decision and the facts behind it.
