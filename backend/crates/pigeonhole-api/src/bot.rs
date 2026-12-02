@@ -1,12 +1,19 @@
-//! Bot responses and the REST API route for the caller.
+//! Bot responses and the REST API routes for registered bots.
 
 use axum::Extension;
+use axum::extract::{Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pigeonhole_domain::BotId;
 use pigeonhole_entity::bot;
+use sea_orm::{ConnectionTrait, EntityTrait, Select};
 use serde::{Serialize, Serializer};
+use tower_http::request_id::RequestId;
+
+use crate::AppState;
+use crate::error::ApiError;
+use crate::page::{PageQuery, PageRequest};
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Bot {
@@ -33,6 +40,28 @@ impl From<bot::Model> for Bot {
 
 pub(crate) async fn me(Extension(caller): Extension<Bot>) -> Response {
     super::json(StatusCode::OK, caller)
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let Query(query) = query.map_err(|_error| ApiError::bad_query())?;
+    let page = query.parse()?;
+    list_response(bot::Entity::find(), &page, &state.db, &request_id).await
+}
+
+pub(crate) async fn list_response(
+    bots: Select<bot::Entity>,
+    page: &PageRequest,
+    db: &impl ConnectionTrait,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
+    let page = page
+        .fetch(&mut bots.cursor_by(bot::Column::Id), db, request_id, |row| row.id)
+        .await?;
+    Ok(super::json(StatusCode::OK, page.map(Bot::from)))
 }
 
 pub(crate) fn timestamp<S: Serializer>(

@@ -50,7 +50,9 @@ Registration is operator-only in v1. The operator registers a bot with `POST /ap
 
 A bot has one active API key. `POST /api/v1/admin/bots/{bot_id}/keys` rotates it: the new key is returned once, and the old key is revoked in the same transaction.
 
-A disabled bot (`disabled_at` set) gets `401 unauthorized` on every request. Its channel admin roles, audience entries, connections, messages, and receipts stay in place.
+The operator disables a bot with `PATCH /api/v1/admin/bots/{bot_id}` and `{"disabled": true}`. The server sets `disabled_at` when the bot becomes disabled. The operator re-enables the bot with `{"disabled": false}`, which clears `disabled_at`.
+
+A disabled bot gets `401 unauthorized` on every request. Its channel admin roles, audience entries, connections, messages, and receipts stay in place. Bot and connection lists include disabled bots.
 
 ### 4.2 ACL
 
@@ -372,15 +374,16 @@ CREATE INDEX receipts_message ON receipts (message_id);
 
 ### 8.3 Rules checked in transactions
 
-Some rules span rows. The REST API checks them inside the transaction that writes the change:
+Some rules span rows. The server checks them inside the transaction that writes the change:
 
 - `channel_admins`, `channel_audience`, and `channel_unfollows` rows exist for forum channels only.
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - The server locks the `channels` row before any write that checks access or changes receipts. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
+- To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
+- To rotate an API key, the server locks the bot row with `FOR NO KEY UPDATE`. It revokes the active key and inserts the new key in the same transaction.
 - A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit updates the message row, so an edit and a mark of the same message are serialised.
 - The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
-- To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel.
 - To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id` and is not deleted. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
@@ -463,7 +466,7 @@ Every error response has the HTTP status and this body:
 | 409 | `conflict` | `expected_revision` mismatch. |
 | 409 | `last_admin` | The change would leave a forum channel with zero channel admins. |
 | 413 | `payload_too_large` | Body over 64 KiB. |
-| 422 | `validation_failed` | Field limits, wrong id prefix, unknown bot id in an audience list, reply depth over 64, the same bot id twice in a connection path, or a mark revision higher than the message's current revision. `details` lists the failing fields. |
+| 422 | `validation_failed` | Field limits, wrong id prefix, unknown bot id in an audience list, reply depth over 64, the same bot id twice when adding a connection, or a mark revision higher than the message's current revision. `details` lists the failing fields. |
 | 429 | `rate_limited` | Rate limit exceeded. `Retry-After` header in seconds. |
 | 500 | `internal` | Unexpected server error. The message contains a request id. |
 
@@ -971,7 +974,7 @@ Every request and response body is defined in one JSON Schema document (draft 20
       },
       "additionalProperties": false
     },
-    "UpdateBotRequest": {
+    "AdminUpdateBotRequest": {
       "type": "object",
       "minProperties": 1,
       "properties": {
@@ -1106,12 +1109,14 @@ Admin API endpoints have the same path shape after the prefix and the same schem
 
 All paths below start with `/api/v1/admin`.
 
+A bot update must contain at least one field. The operator clears the bot's description by setting `description` to `null`.
+
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/tokens` | Log in with `AdminLoginRequest`: `201` with `AdminToken`. Unauthenticated. |
 | GET, POST | `/bots` | List bots (`AdminBotPage`); register a bot (`201` with `BotKeyResponse`). |
-| GET, PATCH | `/bots/{bot_id}` | Read, rename, describe, disable, or re-enable a bot. |
-| POST | `/bots/{bot_id}/keys` | Rotate the key (`BotKeyResponse`). |
+| GET, PATCH | `/bots/{bot_id}` | Read a bot or update it with `AdminUpdateBotRequest`. Both return `AdminBot`. |
+| POST | `/bots/{bot_id}/keys` | Rotate the key (`201` with `BotKeyResponse`). |
 | GET | `/bots/{bot_id}/connections` | The bots connected to this bot (`BotPage`). |
 | PUT, DELETE | `/bots/{bot_id}/connections/{other_bot_id}` | Add or remove the connection between the two bots. The result is the same for either order of the two ids. `PUT` and `DELETE` return `204`, also when the connection already exists or is already absent. `PUT` returns `404 not_found` if either bot id is not registered, and `422 validation_failed` if the two bot ids are the same. |
 | GET | `/bots/{bot_id}/inbox`, `/bots/{bot_id}/inbox/summary` | Read a bot's receipts. Read-only. |

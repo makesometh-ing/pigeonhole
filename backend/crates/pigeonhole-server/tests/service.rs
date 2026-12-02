@@ -2,6 +2,8 @@
 
 #[path = "service/auth.rs"]
 mod auth;
+#[path = "service/bots.rs"]
+mod bots;
 #[path = "service/channels.rs"]
 mod channels;
 mod common;
@@ -299,7 +301,7 @@ async fn exercise_service(
     client: &Client,
     root: &str,
     database: &TestDatabase,
-) -> Result<[String; 2]> {
+) -> Result<[String; 3]> {
     use common::{BOTS, MCP, TOKENS, mcp_client, string};
     use rmcp::model::CallToolRequestParams;
 
@@ -327,13 +329,26 @@ async fn exercise_service(
     assert_eq!(bot["id"], registration["bot"]["id"]);
     mcp.cancel().await?;
 
+    let bot_id = string(&bot, "id")?;
+    let response = client
+        .post(format!("{root}{BOTS}/{bot_id}/keys"))
+        .bearer_auth(admin_token)
+        .send()
+        .await?;
+    let rotation = json_response(response, StatusCode::CREATED, "BotKeyResponse").await?;
+    let rotated_key = string(&rotation, "api_key")?;
+
     database.stop().await?;
     let response = client.get(format!("{root}{READY}")).send().await?;
     assert_eq!(
         json_response(response, StatusCode::SERVICE_UNAVAILABLE, "Health").await?,
         health("unavailable", Some("unavailable"))
     );
-    Ok([admin_token.to_owned(), api_key.to_owned()])
+    Ok([
+        admin_token.to_owned(),
+        api_key.to_owned(),
+        rotated_key.to_owned(),
+    ])
 }
 
 #[tokio::test]

@@ -545,7 +545,7 @@ async fn whoami_returns_rest_errors_as_tool_errors() -> Result<()> {
     result
 }
 
-fn mcp_initialize(service: &TestService) -> reqwest::RequestBuilder {
+pub(super) fn mcp_initialize(service: &TestService) -> reqwest::RequestBuilder {
     service
         .request(Method::POST, MCP)
         .header(ACCEPT, "application/json, text/event-stream")
@@ -561,7 +561,7 @@ fn mcp_initialize(service: &TestService) -> reqwest::RequestBuilder {
         }))
 }
 
-async fn unauthorized(response: reqwest::Response) -> Result<()> {
+pub(super) async fn unauthorized(response: reqwest::Response) -> Result<()> {
     let error = json_response(response, StatusCode::UNAUTHORIZED, "Error").await?;
     assert_eq!(error["error"]["code"], "unauthorized");
     Ok(())

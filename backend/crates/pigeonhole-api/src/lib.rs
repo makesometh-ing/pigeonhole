@@ -64,6 +64,8 @@ pub fn health_router(state: AppState) -> Router {
 pub fn public_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/me", get(bot::me))
+        .route("/bots", get(bot::list))
+        .route("/connections", get(connection::list))
         .route("/channels", get(channel::list).post(channel::create))
         .route("/channels/{channel_id}", get(channel::get))
         .route(
@@ -87,10 +89,16 @@ pub fn public_router(state: AppState) -> Router {
 /// Builds the admin API routes. Every route except `/tokens` requires an admin token.
 pub fn admin_router(state: AppState) -> Router {
     let routes = Router::new()
-        .route("/bots", post(admin::register_bot))
+        .route("/bots", get(admin::list_bots).post(admin::register_bot))
+        .route(
+            "/bots/{bot_id}",
+            get(admin::get_bot).patch(admin::update_bot),
+        )
+        .route("/bots/{bot_id}/keys", post(admin::rotate_key))
+        .route("/bots/{bot_id}/connections", get(connection::list_for_bot))
         .route(
             "/bots/{bot_id}/connections/{other_bot_id}",
-            put(connection::add),
+            put(connection::add).delete(connection::remove),
         )
         .route_layer(from_fn_with_state(state.clone(), auth::operator))
         .route("/tokens", post(admin::login))

@@ -18,7 +18,7 @@ pub(crate) struct Page {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "The REST API validates the page arguments.")]
-pub(crate) struct ListDms {
+pub(crate) struct ListPage {
     #[serde(flatten)]
     page: Page,
 }

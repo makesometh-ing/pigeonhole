@@ -32,7 +32,7 @@ use tower::ServiceExt as _;
 use crate::channel::{CreateChannel, GetChannel, ListChannels, OpenDm, PostThread, SendDm};
 use crate::inbox::{ListInbox, MarkDone};
 use crate::message::{GetReply, GetThread, ListReplies, ListThreads, PostReply};
-use crate::page::ListDms;
+use crate::page::ListPage;
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
@@ -96,6 +96,32 @@ impl Server {
     }
 
     #[tool(
+        description = "List registered bots, including disabled bots, in creation order. Returns a page of bots and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListPage>().expect("Bot list input schema must describe an object"),
+        output_schema = output_schema("BotPage")
+    )]
+    async fn list_bots(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_list(&parts, &["bots"], &arguments, &[]).await
+    }
+
+    #[tool(
+        description = "List bots connected to the caller, including disabled bots, in creation order. Returns a page of bots and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListPage>().expect("Connection list input schema must describe an object"),
+        output_schema = output_schema("BotPage")
+    )]
+    async fn list_connections(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_list(&parts, &["connections"], &arguments, &[]).await
+    }
+
+    #[tool(
         description = "List channels the caller has access to, newest first. Returns a page of channels and next_cursor, which is null on the last page.",
         input_schema = schema_for_input::<ListChannels>().expect("Channel list input schema must describe an object"),
         output_schema = output_schema("ChannelPage")
@@ -111,7 +137,7 @@ impl Server {
 
     #[tool(
         description = "List the caller's direct channels, newest first. Returns a page of channels and next_cursor, which is null on the last page.",
-        input_schema = schema_for_input::<ListDms>().expect("DM list input schema must describe an object"),
+        input_schema = schema_for_input::<ListPage>().expect("DM list input schema must describe an object"),
         output_schema = output_schema("ChannelPage")
     )]
     async fn list_dms(

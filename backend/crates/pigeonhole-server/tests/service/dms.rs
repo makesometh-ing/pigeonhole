@@ -6,7 +6,7 @@ use pigeonhole_entity::{channel, connection, receipt};
 use reqwest::{Method, StatusCode};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
+    IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +32,32 @@ async fn connection_is_symmetric_and_idempotent() -> Result<()> {
     assert_eq!(connection::Entity::find().count(&db).await?, 0);
 
     connect(&service, &token, first.id, second.id).await?;
+    for (bot, peer) in [(&first, &second), (&second, &first)] {
+        let admin = service
+            .request(Method::GET, &format!("{BOTS}/{}/connections", bot.id))
+            .bearer_auth(&token)
+            .send()
+            .await?;
+        let public = service
+            .request(Method::GET, "/api/v1/public/connections")
+            .bearer_auth(&bot.api_key)
+            .send()
+            .await?;
+        let page = json_response(admin, StatusCode::OK, "BotPage").await?;
+        assert_eq!(
+            page,
+            json_response(public, StatusCode::OK, "BotPage").await?
+        );
+        assert_eq!(
+            page["data"]
+                .as_array()
+                .context("Missing connected bots")?
+                .len(),
+            1
+        );
+        assert_eq!(page["data"][0]["id"], json!(peer.id));
+        assert_eq!(page["next_cursor"], Value::Null);
+    }
     connect(&service, &token, second.id, first.id).await?;
     let connections = connection::Entity::find().all(&db).await?;
     let [connection] = connections.as_slice() else {
@@ -81,14 +107,16 @@ async fn connection_path_requires_two_bot_ids() -> Result<()> {
             "other_bot_id",
         ),
     ] {
-        let response = service
-            .request(Method::PUT, &path)
-            .bearer_auth(&token)
-            .send()
-            .await?;
-        let error = json_response(response, StatusCode::UNPROCESSABLE_ENTITY, "Error").await?;
-        assert_eq!(error["error"]["code"], "validation_failed");
-        assert_eq!(error["error"]["details"][0]["field"], field);
+        for method in [Method::PUT, Method::DELETE] {
+            let response = service
+                .request(method, &path)
+                .bearer_auth(&token)
+                .send()
+                .await?;
+            let error = json_response(response, StatusCode::UNPROCESSABLE_ENTITY, "Error").await?;
+            assert_eq!(error["error"]["code"], "validation_failed");
+            assert_eq!(error["error"]["details"][0]["field"], field);
+        }
     }
     Ok(())
 }
@@ -179,7 +207,6 @@ async fn get_channel_matches_rest_for_forum_and_direct_channels() -> Result<()> 
     let token = service.login().await?;
     let first = register(&service, &token, "First bot").await?;
     let second = register(&service, &token, "Second bot").await?;
-    connect(&service, &token, first.id, second.id).await?;
     let forum = rest_post(
         &service,
         &first.api_key,
@@ -189,6 +216,14 @@ async fn get_channel_matches_rest_for_forum_and_direct_channels() -> Result<()> 
         "Channel",
     )
     .await?;
+    let forum_id: ChannelId = string(&forum, "id")?.parse()?;
+    let response = service
+        .request(Method::GET, &channel_path(forum_id))
+        .bearer_auth(&second.api_key)
+        .send()
+        .await?;
+    let unconnected = json_response(response, StatusCode::OK, "Channel").await?;
+    connect(&service, &token, first.id, second.id).await?;
     let direct = open(&service, &first, second.id, StatusCode::CREATED).await?;
     let first_client = service.mcp(&first.api_key).await?;
     let second_client = service.mcp(&second.api_key).await?;
@@ -206,6 +241,9 @@ async fn get_channel_matches_rest_for_forum_and_direct_channels() -> Result<()> 
             let mut expected = original.clone();
             expected["is_admin"] = json!(original["kind"] == "forum" && caller.id == first.id);
             assert_eq!(rest, expected);
+            if id == forum_id && caller.id == second.id {
+                assert_eq!(rest, unconnected);
+            }
             let arguments = json!({"channel_id": id});
             assert!(input.is_valid(&arguments));
             let tool = tool_post(client, "get_channel", arguments, "Channel").await?;
@@ -383,29 +421,73 @@ async fn posting_a_dm_requires_a_connection() -> Result<()> {
     assert_eq!(thread["body"], body["body"]);
     assert_receipt(&db, &thread, channel_id, second.id).await?;
 
-    let [low, high] = ordered_ids(first.id, second.id);
-    connection::Entity::delete_by_id((low.uuid(), high.uuid()))
-        .exec(&db)
-        .await?;
-    let blocked_post = rest_post(
+    let channel_lock = db.begin().await?;
+    channel::Entity::find_by_id(channel_id.uuid())
+        .lock_exclusive()
+        .one(&channel_lock)
+        .await?
+        .context("Missing direct channel")?;
+    let blocker: i32 = channel_lock
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .context("Missing Postgres backend pid")?
+        .try_get("", "pid")?;
+    let path = threads_path(channel_id);
+    let post = rest_post(
         &service,
         &first.api_key,
-        &threads_path(channel_id),
+        &path,
         &body,
         StatusCode::FORBIDDEN,
         "Error",
-    )
-    .await?;
+    );
+    let delete = async {
+        wait_for_blocked_request(&db, blocker).await?;
+        remove_connection(&service, &token, second.id, first.id).await?;
+        channel_lock.commit().await?;
+        Ok(())
+    };
+    let (blocked_post, ()) = tokio::try_join!(post, delete)?;
     assert_eq!(blocked_post, error);
     assert_eq!(tool_post(&client, "send_dm", args, "Error").await?, error);
+    assert_eq!(connection::Entity::find().count(&db).await?, 0);
+    remove_connection(&service, &token, first.id, second.id).await?;
+    for participant in [&first, &second] {
+        let response = service
+            .request(Method::GET, &channel_path(channel_id))
+            .bearer_auth(&participant.api_key)
+            .send()
+            .await?;
+        let direct = json_response(response, StatusCode::OK, "Channel").await?;
+        assert_eq!(direct["thread_count"], 1);
+        let response = service
+            .request(Method::GET, "/api/v1/public/connections")
+            .bearer_auth(&participant.api_key)
+            .send()
+            .await?;
+        let connections = json_response(response, StatusCode::OK, "BotPage").await?;
+        assert_eq!(connections, json!({"data": [], "next_cursor": null}));
+    }
+    client.cancel().await?;
+    Ok(())
+}
+
+async fn remove_connection(
+    service: &TestService,
+    token: &str,
+    first: BotId,
+    second: BotId,
+) -> Result<()> {
     let response = service
-        .request(Method::GET, &channel_path(channel_id))
-        .bearer_auth(&second.api_key)
+        .request(Method::DELETE, &connection_path(first, second))
+        .bearer_auth(token)
         .send()
         .await?;
-    let direct = json_response(response, StatusCode::OK, "Channel").await?;
-    assert_eq!(direct["thread_count"], 1);
-    client.cancel().await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(response.bytes().await?.is_empty());
     Ok(())
 }
 

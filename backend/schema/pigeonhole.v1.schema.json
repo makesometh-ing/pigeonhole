@@ -319,7 +319,7 @@
       },
       "additionalProperties": false
     },
-    "UpdateBotRequest": {
+    "AdminUpdateBotRequest": {
       "type": "object",
       "minProperties": 1,
       "properties": {

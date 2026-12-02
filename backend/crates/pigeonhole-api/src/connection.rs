@@ -1,18 +1,72 @@
-//! Adding connections and checking them inside direct channel transactions.
+//! Listing, adding, removing, and checking connections between bots.
 
 use axum::Extension;
-use axum::extract::State;
+use axum::extract::{Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
+use axum::response::Response;
 use chrono::Utc;
 use pigeonhole_domain::BotId;
-use pigeonhole_entity::connection;
-use sea_orm::sea_query::OnConflict;
-use sea_orm::{DatabaseTransaction, EntityTrait, QuerySelect, Set, SqlErr};
+use pigeonhole_entity::{bot, connection};
+use sea_orm::sea_query::{
+    Expr, ExprTrait, OnConflict, Query as SqlQuery, SelectStatement, UnionType,
+};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Select, Set, SqlErr,
+};
 use tower_http::request_id::RequestId;
 
 use crate::AppState;
 use crate::body::ApiPath;
+use crate::bot::{Bot, list_response};
 use crate::error::{ApiError, FieldError};
+use crate::page::PageQuery;
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let Query(query) = query.map_err(|_error| ApiError::bad_query())?;
+    let page = query.parse()?;
+    list_response(connected_bots(caller.id), &page, &state.db, &request_id).await
+}
+
+pub(crate) async fn list_for_bot(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(bot_id): ApiPath<BotId>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let Query(query) = query.map_err(|_error| ApiError::bad_query())?;
+    let page = query.parse()?;
+    bot::Entity::find_by_id(bot_id.uuid())
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::bot_not_found)?;
+    list_response(connected_bots(bot_id), &page, &state.db, &request_id).await
+}
+
+fn connected_bots(bot_id: BotId) -> Select<bot::Entity> {
+    bot::Entity::find().filter(bot::Column::Id.in_subquery(peer_ids(Expr::val(bot_id.uuid()))))
+}
+
+pub(crate) fn peer_ids(bot_id: Expr) -> SelectStatement {
+    SqlQuery::select()
+        .column(connection::Column::BotHigh)
+        .from(connection::Entity)
+        .and_where(Expr::col(connection::Column::BotLow).eq(bot_id.clone()))
+        .union(
+            UnionType::All,
+            SqlQuery::select()
+                .column(connection::Column::BotLow)
+                .from(connection::Entity)
+                .and_where(Expr::col(connection::Column::BotHigh).eq(bot_id))
+                .take(),
+        )
+        .take()
+}
 
 pub(crate) async fn add(
     State(state): State<AppState>,
@@ -51,6 +105,19 @@ pub(crate) async fn add(
         }
         Err(error) => Err(ApiError::internal(&request_id, error)),
     }
+}
+
+pub(crate) async fn remove(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath((bot_id, other_bot_id)): ApiPath<(BotId, BotId)>,
+) -> Result<StatusCode, ApiError> {
+    let [low, high] = ordered_pair(bot_id, other_bot_id);
+    connection::Entity::delete_by_id((low.uuid(), high.uuid()))
+        .exec(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn require(
