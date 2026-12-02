@@ -142,6 +142,24 @@ cd backend
 cargo nextest run --workspace
 ```
 
+## Deploy
+
+Choose the Docker Compose build pack in Coolify.
+Set Base Directory to `/` and Docker Compose Location to `/docker-compose.yaml`.
+Coolify builds the `api` image from the repository with `backend/` as the build context.
+Under Domains, assign `https://pigeonhole.toolbox.makesometh.ing:8080` to `api`.
+The Coolify proxy terminates TLS and forwards HTTP to port 8080 in the `api` container.
+
+Set `DATABASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_TOKEN_SECRET` in Coolify as runtime variables.
+Mark the four required variables as literal in Coolify, so a `$` in a value is kept.
+`ADMIN_PASSWORD` must contain at least 16 characters, counted in Unicode code points.
+`ADMIN_TOKEN_SECRET` must contain at least 32 bytes.
+
+Compose sets `PORT` to `8080` and `TRUSTED_PROXY_HOPS` to `1`. Keep these values.
+
+Start the deployment in Coolify.
+`GET https://pigeonhole.toolbox.makesometh.ing/api/health/ready` returns `200` when the service is connected to the database.
+
 ## Docs
 
 - [docs/spec.md](docs/spec.md): specification

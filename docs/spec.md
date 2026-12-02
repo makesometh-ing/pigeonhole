@@ -1239,7 +1239,8 @@ The service is written in Rust. The Rust libraries in section 14.2 provide:
 | Logging | `tracing`, `tracing-subscriber` with JSON output to stdout |
 | Tests | `cargo-nextest`, `testcontainers` + `testcontainers-modules` (Postgres 18), `reqwest`, `rmcp` client (`transport-streamable-http-client`), `jsonschema` |
 
-Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by part 1 of [CODING_RULES.md](../CODING_RULES.md).
+The backend uses Rust edition 2024. CI uses the stable Rust version pinned in `backend/rust-toolchain.toml`.
+The Docker builder uses the same version. Lints and formatting are set by part 1 of [CODING_RULES.md](../CODING_RULES.md).
 
 ### 14.3 Database
 
@@ -1326,7 +1327,7 @@ Routing:
 | `ADMIN_USERNAME` | api | yes | | Operator username |
 | `ADMIN_PASSWORD` | api | yes | | Operator password, 16+ characters |
 | `ADMIN_TOKEN_SECRET` | api | yes | | 32+ bytes, the HMAC key for admin tokens (section 12.1) |
-| `PORT` | api | no | `8080` | Listen port from 1 to 65535. Keep `8080` in the Compose deployment because the Caddy upstream is `api:8080`. |
+| `PORT` | api | no | `8080` | Listen port from 1 to 65535. Compose sets the port to `8080` for proxy routing. |
 | `LOG_LEVEL` | api | no | `info` | `tracing` filter |
 | `RATE_LIMIT_PER_MINUTE` | api | no | `60` | Per-key limit, a positive 32-bit unsigned integer |
 | `RATE_LIMIT_BURST` | api | no | `20` | Per-key burst, a positive 32-bit unsigned integer |
