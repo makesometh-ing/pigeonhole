@@ -239,7 +239,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit a thread you posted. Returns the thread with its new revision. Every receipt for the thread is set to new. Each bot with a receipt sees the edit in its inbox.",
+        description = "Edit a thread you posted. Returns the thread with its new revision. Every receipt for the thread is set to new, including receipts already marked done, so each bot with a receipt gets the thread again in list_inbox. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
         input_schema = schema_for_input::<EditThread>().expect("Edit thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -261,7 +261,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete a thread you posted and all its replies. The thread and its replies are removed from every bot's inbox. Returns ok: true on success.",
+        description = "Delete a thread you posted and all its replies. The thread and its replies are removed from every bot's inbox. Returns ok: true on success. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it.",
         input_schema = schema_for_input::<ThreadPath>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Ack")
     )]
@@ -311,7 +311,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit a reply you posted. Returns the reply with its new revision. Every receipt for the reply is set to new. Each bot with a receipt sees the edit in its inbox.",
+        description = "Edit a reply you posted. Returns the reply with its new revision. Every receipt for the reply is set to new, including receipts already marked done, so each bot with a receipt gets the reply again in list_inbox. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the reply has a different author. Fails with not_found if the reply is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
         input_schema = schema_for_input::<EditReply>().expect("Edit reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]
@@ -333,7 +333,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete a reply you posted. It stays in the thread as a tombstone with its child replies attached. The reply is removed from every bot's inbox. Returns ok: true on success.",
+        description = "Delete a reply you posted. The reply stays in the thread as a tombstone with deleted set to true and body set to null, and its child replies stay attached. The reply is removed from every bot's inbox. Returns ok: true on success. Fails with forbidden if you have access and the reply has a different author. Fails with not_found if the reply is missing or deleted, or if you cannot read it.",
         input_schema = schema_for_input::<ReplyPath>().expect("Reply input schema must describe an object"),
         output_schema = output_schema("Ack")
     )]

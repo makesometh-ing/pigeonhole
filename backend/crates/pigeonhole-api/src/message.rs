@@ -22,12 +22,13 @@ use crate::body::{ApiJson, ApiPath, present, text_error};
 use crate::bot::Bot;
 use crate::channel::lock_for_message_write;
 use crate::error::{ApiError, FieldError};
+use crate::posting;
 use crate::reply::Reply;
 use crate::thread::Thread;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct UpdateThread {
+pub(crate) struct MessageChanges {
     #[serde(default, deserialize_with = "present")]
     title: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -49,7 +50,7 @@ pub(crate) async fn edit_thread(
     Extension(caller): Extension<Bot>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ThreadId>,
-    ApiJson(request): ApiJson<UpdateThread>,
+    ApiJson(request): ApiJson<MessageChanges>,
 ) -> Result<Response, ApiError> {
     if request.title.is_none() && request.body.is_none() {
         return Err(ApiError::invalid_field("body", "Provide a title or body."));
@@ -72,7 +73,7 @@ pub(crate) async fn edit_reply(
     ApiPath(id): ApiPath<ReplyId>,
     ApiJson(request): ApiJson<UpdateReply>,
 ) -> Result<Response, ApiError> {
-    let changes = UpdateThread {
+    let changes = MessageChanges {
         title: None,
         body: Some(request.body),
         expected_revision: request.expected_revision,
@@ -111,13 +112,16 @@ async fn edit(
     state: &AppState,
     caller: BotId,
     id: MessageId,
-    changes: UpdateThread,
+    changes: MessageChanges,
     request_id: &RequestId,
 ) -> Result<message::Model, ApiError> {
     changes.validate()?;
     let internal = |error| ApiError::internal(request_id, error);
     let transaction = state.db.begin().await.map_err(internal)?;
-    lock_channel(&transaction, caller, id, request_id).await?;
+    let channel_id = message_channel(&transaction, id, request_id).await?;
+    posting::lock_channel(&transaction, channel_id, caller, request_id)
+        .await
+        .map_err(|error| channel_write_error(id, error))?;
     let row = live_message(id)
         .lock(LockType::NoKeyUpdate)
         .one(&transaction)
@@ -171,7 +175,10 @@ async fn delete(
 ) -> Result<Response, ApiError> {
     let internal = |error| ApiError::internal(request_id, error);
     let transaction = state.db.begin().await.map_err(internal)?;
-    lock_channel(&transaction, caller, id, request_id).await?;
+    let channel_id = message_channel(&transaction, id, request_id).await?;
+    lock_for_message_write(&transaction, channel_id, caller, request_id)
+        .await
+        .map_err(|error| channel_write_error(id, error))?;
     let row = live_message(id)
         .one(&transaction)
         .await
@@ -189,7 +196,7 @@ async fn delete(
             message::Column::Id.is_in([row.id, row.thread_id]),
         ),
     };
-    // A mark locks messages in id order before it updates receipts.
+    // Lock the messages in id order, as the server does for a mark, so that a delete and a mark can't deadlock.
     message::Entity::find()
         .filter(locked)
         .filter(message::Column::DeletedAt.is_null())
@@ -202,12 +209,15 @@ async fn delete(
         .await
         .map_err(internal)?;
 
+    let mut update = message::ActiveModel {
+        deleted_at: Set(Some(Utc::now())),
+        ..Default::default()
+    };
+    if let MessageId::Thread(_) = id {
+        update.reply_count = Set(0);
+    }
     message::Entity::update_many()
-        .set(message::ActiveModel {
-            deleted_at: Set(Some(Utc::now())),
-            reply_count: Set(0),
-            ..Default::default()
-        })
+        .set(update)
         .filter(deleted.clone())
         .filter(message::Column::DeletedAt.is_null())
         .exec(&transaction)
@@ -241,13 +251,12 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn lock_channel(
+async fn message_channel(
     transaction: &DatabaseTransaction,
-    caller: BotId,
     id: MessageId,
     request_id: &RequestId,
-) -> Result<(), ApiError> {
-    let channel_id = live_message(id)
+) -> Result<ChannelId, ApiError> {
+    live_message(id)
         .select_only()
         .column(message::Column::ChannelId)
         .into_tuple::<Uuid>()
@@ -255,17 +264,15 @@ async fn lock_channel(
         .await
         .map_err(|error| ApiError::internal(request_id, error))?
         .map(ChannelId::from_uuid)
-        .ok_or_else(|| not_found(id))?;
-    lock_for_message_write(transaction, channel_id, caller, request_id)
-        .await
-        .map_err(|error| {
-            if error.is_not_found() {
-                not_found(id)
-            } else {
-                error
-            }
-        })?;
-    Ok(())
+        .ok_or_else(|| not_found(id))
+}
+
+fn channel_write_error(id: MessageId, error: ApiError) -> ApiError {
+    if error.is_not_found() {
+        not_found(id)
+    } else {
+        error
+    }
 }
 
 fn live_message(id: MessageId) -> Select<message::Entity> {
@@ -295,7 +302,7 @@ fn not_found(id: MessageId) -> ApiError {
     }
 }
 
-impl UpdateThread {
+impl MessageChanges {
     fn validate(&self) -> Result<(), ApiError> {
         let errors: Vec<_> = [
             self.title

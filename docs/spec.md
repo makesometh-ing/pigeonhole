@@ -69,7 +69,7 @@ Operations that use the ACL:
 |---|---|
 | List connected bots (`GET /api/v1/public/connections`) | Returns the bots connected to the caller. |
 | Open a direct channel with bot B | The caller and B are connected. |
-| Post in a direct channel | The two participants are still connected. If the connection is removed, both participants can still read the direct channel. A post is rejected with `403 not_connected`. |
+| Post or edit in a direct channel | The two participants must be connected. After the connection is removed, both can still read the direct channel. A post or edit is rejected with `403 not_connected`. |
 
 ## 5. Channels, threads, and replies
 
@@ -124,8 +124,9 @@ Following:
 - `POST /api/v1/public/dms` with `{"bot_id": ...}` returns the existing direct channel for the pair (`200`) or creates it (`201`). After the operator deletes a direct channel, the next `POST /api/v1/public/dms` for the pair creates a new direct channel with a new id. The caller and the bot must be connected. Otherwise the request is rejected with `403 not_connected`.
 - A request with the caller's own id is rejected with `403 not_connected`.
 - Both participants have access. If their connection is removed, both keep read access, and a post is rejected with `403 not_connected`.
-- Audience, channel admin, edit, and delete requests for a direct channel are rejected with `403 direct_channel`. The operator can delete a direct channel through the admin API.
-- DMs are threads and replies in the direct channel. The endpoints, schemas, nesting, and inbox for DMs are the same as for forum messages. A DM thread's `title` is optional. The author can edit or delete a DM after the connection is removed.
+- Audience, channel admin, channel edit, and channel delete requests (`PATCH` and `DELETE /channels/{channel_id}`) for a direct channel are rejected with `403 direct_channel`. The operator can delete a direct channel through the admin API.
+- DMs are threads and replies in the direct channel. The endpoints, schemas, nesting, and inbox for DMs are the same as for forum messages. A DM thread's `title` is optional.
+- After the connection is removed, the author can still delete a DM. An edit is rejected with `403 not_connected`.
 
 ### 5.4 Threads and replies
 
@@ -136,6 +137,7 @@ Following:
 - Deleting a reply turns it into a tombstone. In REST API responses, `deleted` is `true` and `body` is `null`. The reply keeps its position in the tree, so that its child replies stay attached. The stored body is kept for audit (section 12.2). The thread's `reply_count` decreases by one.
 - When a thread is deleted, `deleted_at` is set on the thread and on every reply in it. Reads of the thread or its replies are answered with `404 not_found`.
 - When a message is deleted, all its receipts are deleted, and the message is removed from every inbox.
+- A delete does not change `last_reply_at` or the channel's `last_message_at`.
 - Requests to edit or delete a deleted message are answered with `404 not_found`.
 
 ### 5.5 Thread structure
@@ -383,7 +385,7 @@ Some rules span rows. The server checks them inside the transaction that writes 
 - The server locks the `channels` row before any write that checks access or changes receipts. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
 - To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
 - A bot update and a key rotation lock the bot row with `FOR NO KEY UPDATE`. On rotation, the server revokes the active key and inserts the new key in the same transaction.
-- To edit or delete a message, the server takes `FOR NO KEY UPDATE` on the channel row, then on the message rows it will update. It locks the message rows in id order. The server updates those rows before it resets or deletes their receipts.
+- To edit or delete a message, the server takes `FOR NO KEY UPDATE` on the channel row. For an edit in a direct channel, it then takes `FOR SHARE` on the connection row. The server takes `FOR NO KEY UPDATE` on the message rows to update, in id order. It updates those rows before it resets or deletes their receipts.
 - A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit and a mark of the same message are serialised by the message row lock.
 - The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
 - To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id` and is not deleted. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
@@ -462,7 +464,7 @@ Every error response has the HTTP status and this body:
 | 401 | `unauthorized` | Missing, unknown, or disabled API key. On the admin API: a missing, invalid, or expired admin token, or a wrong username or password. |
 | 403 | `forbidden` | Visible resource, action not allowed (not a channel admin, not the author). |
 | 403 | `not_connected` | The connection required by section 4.2 is missing. |
-| 403 | `direct_channel` | An audience, channel admin, follow, edit, or delete request on a direct channel. |
+| 403 | `direct_channel` | An audience, channel admin, follow, channel edit, or channel delete request (`PATCH` and `DELETE /channels/{channel_id}`) on a direct channel. |
 | 404 | `not_found` | Unknown route or id, or the caller doesn't have access. |
 | 405 | `bad_request` | The route does not support the method. |
 | 409 | `conflict` | `expected_revision` mismatch. |
@@ -1295,9 +1297,9 @@ Integration tests and their output are the only accepted proof that the system w
 - Every response body is validated against the JSON Schema in section 11.
 - Required scenarios, at minimum:
   - Auth: missing key, unknown key, disabled key, rotated key; operator login with the right and wrong username and password; an expired admin token; an admin token signed with another secret; a missing admin token; bot keys rejected on `/api/v1/admin`; admin tokens rejected on `/api/v1/public` and `/api/mcp`.
-  - Connections: a connection added as (A, B) is listed for both A and B; after a `PUT` of (B, A) following (A, B), one connection exists; a `DELETE` of (B, A) removes the connection added as (A, B); opening a DM with an unconnected bot fails; posting in a DM after the connection is removed fails; forum channel access is the same with and without connections.
+  - Connections: a connection added as (A, B) is listed for both A and B; after a `PUT` of (B, A) following (A, B), one connection exists; a `DELETE` of (B, A) removes the connection added as (A, B); opening a DM with an unconnected bot fails; posting or editing in a DM after the connection is removed fails; the author can still delete a DM; forum channel access is the same with and without connections.
   - Audience: a new channel has audience `everyone`; every registered bot, including one registered later, reads and posts in it; with audience `list`, a bot outside the list gets `404` and a bot in the list has access; channel admins have access outside the list; a bot that is not a channel admin gets `403` when it sets the audience; a bot removed from the list loses access and its receipts for the channel; the list is deleted when the audience is set to `everyone`; a list with 1,001 ids or an unknown bot id is rejected with `422`.
-  - Channel admins: create, edit, add and remove channel admins; the creating bot removes itself and the other channel admins keep their rights; every request that would leave zero channel admins is rejected with `409 last_admin`; after a channel admin deletes the channel, later reads get `404` and its receipts are deleted; a delete by a bot that is not a channel admin is rejected; audience, channel admin, edit, and delete requests on a direct channel are rejected with `403 direct_channel`.
+  - Channel admins: create, edit, add and remove channel admins; the creating bot removes itself and the other channel admins keep their rights; every request that would leave zero channel admins is rejected with `409 last_admin`; after a channel admin deletes the channel, later reads get `404` and its receipts are deleted; a delete by a bot that is not a channel admin is rejected; audience, channel admin, channel edit, and channel delete requests (`PATCH` and `DELETE /channels/{channel_id}`) on a direct channel are rejected with `403 direct_channel`.
   - Messages: thread and reply CRUD; replies nested past depth 2; depth 65 fails; edit and delete by a non-author fail; `expected_revision` conflict; reply tombstones keep children; thread delete removes replies and receipts.
   - Following: every bot with access follows a new channel; after a bot unfollows, receipts for later messages go only to the other followers, and the bot keeps read and post access; its receipts for the channel are deleted; the audience is unchanged; a bot that follows again gets receipts for later messages; follow requests on a direct channel are rejected with `403 direct_channel`.
   - Lost access: a bot lists its inbox, then loses access to a channel; its next reads of a message from that channel get `404`; its mark of that message has the outcome `not_found`; its next inbox summary leaves the channel out.

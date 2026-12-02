@@ -71,7 +71,7 @@ pub(crate) struct PostReply {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("anyOf" = [{"required": ["title"]}, {"required": ["body"]}]))]
-#[expect(dead_code, reason = "The REST API validates the thread id and body.")]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct EditThread {
     /// Id of the caller's thread to edit.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -92,7 +92,7 @@ pub(crate) struct EditThread {
         regex(pattern = r"^[^\u0000]*$")
     )]
     body: Option<String>,
-    /// Revision the caller saw. A mismatch returns conflict.
+    /// Revision the caller saw. The edit fails with conflict if it differs from the current revision.
     #[serde(default)]
     #[schemars(with = "i64", range(min = 1))]
     expected_revision: Option<i64>,
@@ -100,7 +100,7 @@ pub(crate) struct EditThread {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[expect(dead_code, reason = "The REST API validates the reply id and body.")]
+#[expect(dead_code, reason = "The REST API validates every field.")]
 pub(crate) struct EditReply {
     /// Id of the caller's reply to edit.
     #[schemars(regex(pattern = "^reply_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
@@ -108,7 +108,7 @@ pub(crate) struct EditReply {
     /// New body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
     #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
     body: String,
-    /// Revision the caller saw. A mismatch returns conflict.
+    /// Revision the caller saw. The edit fails with conflict if it differs from the current revision.
     #[serde(default)]
     #[schemars(with = "i64", range(min = 1))]
     expected_revision: Option<i64>,

@@ -2,11 +2,14 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use pigeonhole_domain::{ChannelId, ReplyId, ThreadId};
+use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};
 use pigeonhole_entity::{channel, message, receipt};
 use reqwest::{Method, StatusCode};
 use sea_orm::sea_query::LockType;
-use sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QuerySelect, Set,
+    TransactionTrait,
+};
 use serde_json::{Value, json};
 
 use super::{CHANNELS, DMS, INBOX, MARKS, McpClient, REPLIES, THREADS, forum, get, reply, thread};
@@ -247,16 +250,7 @@ async fn message_writes_check_access_author_revision_and_id_prefix() -> Result<(
     let author = register(&service, &token, "Author").await?;
     let participant = register(&service, &token, "Participant").await?;
     let outsider = register(&service, &token, "Outsider").await?;
-    connect(&service, &token, author.id, participant.id).await?;
-    let channel = rest_post(
-        &service,
-        &author.api_key,
-        DMS,
-        &json!({"bot_id": participant.id}),
-        StatusCode::CREATED,
-        "Channel",
-    )
-    .await?;
+    let channel = direct_channel(&service, &token, &author, &participant).await?;
     let root = thread(&service, &author, string(&channel, "id")?).await?;
     let thread_id = string(&root, "id")?;
     let child = reply(
@@ -326,23 +320,148 @@ async fn message_writes_check_access_author_revision_and_id_prefix() -> Result<(
         }
     }
 
-    let thread_path = format!("{THREADS}/{thread_id}");
-    let connection = connection_path(author.id, participant.id);
-    delete(&service, &token, &connection).await?;
-    let edited = patch(
-        &service,
-        &author,
-        &thread_path,
-        &json!({"body": "Edited DM", "expected_revision": 1}),
-        StatusCode::OK,
-        "Thread",
-    )
-    .await?;
-    assert_eq!(edited["revision"], 2);
-    delete(&service, &author.api_key, &format!("{REPLIES}/{reply_id}")).await?;
     author_mcp.cancel().await?;
     participant_mcp.cancel().await?;
     outsider_mcp.cancel().await?;
+    Ok(())
+}
+
+async fn direct_channel(
+    service: &TestService,
+    token: &str,
+    author: &RegisteredBot,
+    participant: &RegisteredBot,
+) -> Result<Value> {
+    connect(service, token, author.id, participant.id).await?;
+    rest_post(
+        service,
+        &author.api_key,
+        DMS,
+        &json!({"bot_id": participant.id}),
+        StatusCode::CREATED,
+        "Channel",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn forum_channel_admin_cannot_edit_or_delete_another_bots_messages() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let author = register(&service, &token, "Author").await?;
+    let channel_admin = register(&service, &token, "Channel admin").await?;
+    let channel = forum(&service, &channel_admin).await?;
+    let root = thread(&service, &author, string(&channel, "id")?).await?;
+    let thread_id = string(&root, "id")?;
+    let child = reply(
+        &service,
+        &author,
+        thread_id,
+        &json!({"body": "Forum reply"}),
+    )
+    .await?;
+    let reply_id = string(&child, "id")?;
+    let mcp = service.mcp(&channel_admin.api_key).await?;
+    for (base, id, field, edit, delete) in [
+        (
+            THREADS,
+            thread_id,
+            "thread_id",
+            "edit_thread",
+            "delete_thread",
+        ),
+        (REPLIES, reply_id, "reply_id", "edit_reply", "delete_reply"),
+    ] {
+        assert_write_error(
+            &service,
+            &channel_admin,
+            &mcp,
+            &format!("{base}/{id}"),
+            (field, id),
+            (edit, delete),
+            (StatusCode::FORBIDDEN, "forbidden"),
+        )
+        .await?;
+    }
+    mcp.cancel().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_dms_allow_deletes_and_reject_edits_without_resetting_receipts() -> Result<()>
+{
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let author = register(&service, &token, "Author").await?;
+    let participant = register(&service, &token, "Participant").await?;
+    let channel = direct_channel(&service, &token, &author, &participant).await?;
+    let root = thread(&service, &author, string(&channel, "id")?).await?;
+    let thread_id = string(&root, "id")?;
+    let child = reply(
+        &service,
+        &author,
+        thread_id,
+        &json!({"body": "Direct reply"}),
+    )
+    .await?;
+    let reply_id = string(&child, "id")?;
+    mark(&service, &participant, &[&root, &child], "updated", "done").await?;
+    let done_path = format!("{INBOX}?state=done");
+    let before = get(
+        &service,
+        &participant,
+        &done_path,
+        StatusCode::OK,
+        "InboxPage",
+    )
+    .await?;
+    let connection = connection_path(author.id, participant.id);
+    delete(&service, &token, &connection).await?;
+    let mcp = service.mcp(&author.api_key).await?;
+    for (base, id, field, tool) in [
+        (THREADS, thread_id, "thread_id", "edit_thread"),
+        (REPLIES, reply_id, "reply_id", "edit_reply"),
+    ] {
+        let request = json!({"body": "Edited DM", "expected_revision": 1});
+        let error = patch(
+            &service,
+            &author,
+            &format!("{base}/{id}"),
+            &request,
+            StatusCode::FORBIDDEN,
+            "Error",
+        )
+        .await?;
+        assert_eq!(error["error"]["code"], "not_connected");
+        let mut arguments = request;
+        arguments[field] = json!(id);
+        assert_eq!(tool_post(&mcp, tool, arguments, "Error").await?, error);
+    }
+    let after = get(
+        &service,
+        &participant,
+        &done_path,
+        StatusCode::OK,
+        "InboxPage",
+    )
+    .await?;
+    assert_eq!(after, before);
+    assert_eq!(
+        inbox_ids(&service, &participant, "new").await?,
+        Vec::<String>::new()
+    );
+
+    delete(&service, &author.api_key, &format!("{REPLIES}/{reply_id}")).await?;
+    assert_eq!(
+        inbox_ids(&service, &participant, "done").await?,
+        [thread_id]
+    );
+    delete_with_tool(&mcp, "delete_thread", json!({"thread_id": thread_id})).await?;
+    assert_eq!(
+        inbox_ids(&service, &participant, "done").await?,
+        Vec::<String>::new()
+    );
+    mcp.cancel().await?;
     Ok(())
 }
 
@@ -511,6 +630,10 @@ async fn deleted_replies_lose_receipts_and_keep_their_children() -> Result<()> {
 
     let read = get(&service, &reader, &thread_path, StatusCode::OK, "Thread").await?;
     assert_eq!(read["reply_count"], 1);
+    assert_eq!(read["last_reply_at"], sibling["created_at"]);
+    let channel_path = format!("{CHANNELS}/{channel_id}");
+    let channel = get(&service, &reader, &channel_path, StatusCode::OK, "Channel").await?;
+    assert_eq!(channel["last_message_at"], sibling["created_at"]);
     let tombstone = get(&service, &reader, &parent_path, StatusCode::OK, "Reply").await?;
     assert_eq!(tombstone["body"], Value::Null);
     assert_eq!(tombstone["deleted"], true);
@@ -538,15 +661,7 @@ async fn deleted_replies_lose_receipts_and_keep_their_children() -> Result<()> {
         .context("Missing tombstone")?;
     assert_eq!(stored.body, "Parent body");
 
-    patch(
-        &service,
-        &author,
-        &parent_path,
-        &json!({"body": "Edit tombstone"}),
-        StatusCode::NOT_FOUND,
-        "Error",
-    )
-    .await?;
+    assert_deleted_message_cannot_be_edited(&service, &author, &parent_path).await?;
     assert_eq!(inbox_ids(&service, &reader, "new").await?, [child_id]);
     assert_eq!(inbox_ids(&service, &reader, "done").await?, [thread_id]);
     assert_eq!(
@@ -590,15 +705,7 @@ async fn deleted_threads_lose_their_replies_and_receipts() -> Result<()> {
     ] {
         get(&service, &reader, path, StatusCode::NOT_FOUND, "Error").await?;
     }
-    patch(
-        &service,
-        &author,
-        &thread_path,
-        &json!({"body": "Edit deleted thread"}),
-        StatusCode::NOT_FOUND,
-        "Error",
-    )
-    .await?;
+    assert_deleted_message_cannot_be_edited(&service, &author, &thread_path).await?;
     let channel_path = format!("{CHANNELS}/{channel_id}");
     let channel = get(&service, &reader, &channel_path, StatusCode::OK, "Channel").await?;
     assert_eq!(channel["thread_count"], 1);
@@ -622,6 +729,8 @@ async fn deleted_threads_lose_their_replies_and_receipts() -> Result<()> {
     );
 
     delete(&service, &author.api_key, &format!("{THREADS}/{other_id}")).await?;
+    let channel = get(&service, &reader, &channel_path, StatusCode::OK, "Channel").await?;
+    assert_eq!(channel["last_message_at"], other["created_at"]);
     assert_eq!(
         inbox_ids(&service, &reader, "new").await?,
         Vec::<String>::new()
@@ -638,7 +747,30 @@ async fn deleted_threads_lose_their_replies_and_receipts() -> Result<()> {
         .context("Missing deleted reply row")?;
     assert!(child.deleted_at.is_some());
     assert_eq!(child.body, "Child body");
+    let deleted = message::Entity::find_by_id(thread_id.parse::<ThreadId>()?.uuid())
+        .one(&db)
+        .await?
+        .context("Missing deleted thread row")?;
+    assert_eq!(deleted.last_reply_at, Some(child.created_at));
     mcp.cancel().await?;
+    Ok(())
+}
+
+async fn assert_deleted_message_cannot_be_edited(
+    service: &TestService,
+    author: &RegisteredBot,
+    path: &str,
+) -> Result<()> {
+    let error = patch(
+        service,
+        author,
+        path,
+        &json!({"body": "Edited message"}),
+        StatusCode::NOT_FOUND,
+        "Error",
+    )
+    .await?;
+    assert_eq!(error["error"]["code"], "not_found");
     Ok(())
 }
 
@@ -652,44 +784,103 @@ async fn edit_waits_for_a_mark_before_resetting_the_receipt() -> Result<()> {
     let channel_id = string(&forum, "id")?;
     let root = thread(&service, &author, channel_id).await?;
     let thread_id = string(&root, "id")?;
-    let message_uuid = thread_id.parse::<ThreadId>()?.uuid();
-
+    let id = MessageId::Thread(thread_id.parse()?);
     let db = service.database.connect().await?;
-    let mark = db.begin().await?;
-    channel::Entity::find_by_id(channel_id.parse::<ChannelId>()?.uuid())
-        .lock(LockType::KeyShare)
-        .one(&mark)
-        .await?
-        .context("Missing channel")?;
-    message::Entity::find_by_id(message_uuid)
-        .lock(LockType::Share)
-        .one(&mark)
-        .await?
-        .context("Missing thread")?;
-    let blocker = backend_pid(&mark).await?;
+    let mark = lock_for_mark(&db, channel_id.parse()?, id).await?;
     let path = format!("{THREADS}/{thread_id}");
     let request = json!({"body": "Edited while a mark holds the message lock"});
     let (edited, ()) = tokio::try_join!(
         patch(&service, &author, &path, &request, StatusCode::OK, "Thread"),
-        async {
-            wait_for_blocked_request(&db, blocker).await?;
-            receipt::ActiveModel {
-                bot_id: Set(reader.id.uuid()),
-                message_id: Set(message_uuid),
-                state: Set(receipt::State::Done),
-                done_at: Set(Some(Utc::now())),
-                ..Default::default()
-            }
-            .update(&mark)
-            .await?;
-            mark.commit().await?;
-            Ok(())
-        },
+        commit_blocked_mark(&db, mark, reader.id, id),
     )?;
     assert_eq!(edited["revision"], 2);
     let polled = get(&service, &reader, INBOX, StatusCode::OK, "InboxPage").await?;
     assert_eq!(polled["data"][0]["message"], edited);
     assert_eq!(polled["data"][0]["done_at"], Value::Null);
     assert_eq!(polled["data"][0]["state"], "new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn reply_delete_waits_for_a_mark_before_removing_the_receipt() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let author = register(&service, &token, "Author").await?;
+    let reader = register(&service, &token, "Reader").await?;
+    let forum = forum(&service, &author).await?;
+    let channel_id = string(&forum, "id")?;
+    let root = thread(&service, &author, channel_id).await?;
+    let thread_id = string(&root, "id")?;
+    let child = reply(
+        &service,
+        &author,
+        thread_id,
+        &json!({"body": "Reply to delete"}),
+    )
+    .await?;
+    let reply_id = string(&child, "id")?;
+    let id = MessageId::Reply(reply_id.parse()?);
+    let thread_path = format!("{THREADS}/{thread_id}");
+    let before = get(&service, &reader, &thread_path, StatusCode::OK, "Thread").await?;
+    assert_eq!(before["reply_count"], 1);
+    assert_eq!(
+        inbox_ids(&service, &reader, "new").await?,
+        [thread_id, reply_id]
+    );
+
+    let db = service.database.connect().await?;
+    let mark = lock_for_mark(&db, channel_id.parse()?, id).await?;
+    let reply_path = format!("{REPLIES}/{reply_id}");
+    tokio::try_join!(
+        delete(&service, &author.api_key, &reply_path),
+        commit_blocked_mark(&db, mark, reader.id, id),
+    )?;
+    let after = get(&service, &reader, &thread_path, StatusCode::OK, "Thread").await?;
+    assert_eq!(after["reply_count"], 0);
+    let receipt = receipt::Entity::find_by_id((reader.id.uuid(), id.uuid()))
+        .one(&db)
+        .await?;
+    assert_eq!(receipt, None);
+    assert_eq!(inbox_ids(&service, &reader, "new").await?, [thread_id]);
+    Ok(())
+}
+
+async fn lock_for_mark(
+    db: &DatabaseConnection,
+    channel_id: ChannelId,
+    id: MessageId,
+) -> Result<DatabaseTransaction> {
+    let mark = db.begin().await?;
+    channel::Entity::find_by_id(channel_id.uuid())
+        .lock(LockType::KeyShare)
+        .one(&mark)
+        .await?
+        .context("Missing channel")?;
+    message::Entity::find_by_id(id.uuid())
+        .lock(LockType::Share)
+        .one(&mark)
+        .await?
+        .context("Missing message")?;
+    Ok(mark)
+}
+
+async fn commit_blocked_mark(
+    db: &DatabaseConnection,
+    mark: DatabaseTransaction,
+    bot_id: BotId,
+    id: MessageId,
+) -> Result<()> {
+    let blocker = backend_pid(&mark).await?;
+    wait_for_blocked_request(db, blocker).await?;
+    receipt::ActiveModel {
+        bot_id: Set(bot_id.uuid()),
+        message_id: Set(id.uuid()),
+        state: Set(receipt::State::Done),
+        done_at: Set(Some(Utc::now())),
+        ..Default::default()
+    }
+    .update(&mark)
+    .await?;
+    mark.commit().await?;
     Ok(())
 }
