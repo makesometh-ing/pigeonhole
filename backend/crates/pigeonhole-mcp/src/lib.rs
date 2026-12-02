@@ -31,7 +31,9 @@ use tower::ServiceExt as _;
 
 use crate::channel::{CreateChannel, GetChannel, ListChannels, OpenDm, PostThread, SendDm};
 use crate::inbox::{ListInbox, MarkDone};
-use crate::message::{GetReply, GetThread, ListReplies, ListThreads, PostReply};
+use crate::message::{
+    EditReply, EditThread, ListReplies, ListThreads, PostReply, ReplyPath, ThreadPath,
+};
 use crate::page::ListPage;
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
@@ -223,7 +225,7 @@ impl Server {
 
     #[tool(
         description = "Return a thread by id, including its body, revision, and reply count.",
-        input_schema = schema_for_input::<GetThread>().expect("Thread input schema must describe an object"),
+        input_schema = schema_for_input::<ThreadPath>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
     async fn get_thread(
@@ -233,6 +235,43 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let id = argument_id(&arguments, "thread_id");
         self.dispatch(&parts, Method::GET, &["threads", id], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "Edit a thread you posted. Returns the thread with its new revision. Every receipt for the thread is set to new. Each bot with a receipt sees the edit in its inbox.",
+        input_schema = schema_for_input::<EditThread>().expect("Edit thread input schema must describe an object"),
+        output_schema = output_schema("Thread")
+    )]
+    async fn edit_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = arguments.remove("thread_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::PATCH,
+            &["threads", id],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Delete a thread you posted and all its replies. The thread and its replies are removed from every bot's inbox. Returns ok: true on success.",
+        input_schema = schema_for_input::<ThreadPath>().expect("Thread input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn delete_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "thread_id");
+        self.dispatch(&parts, Method::DELETE, &["threads", id], &[], None)
             .await
     }
 
@@ -258,7 +297,7 @@ impl Server {
 
     #[tool(
         description = "Return a reply by id, including its parent, depth, and revision. A deleted reply stays in the tree as a tombstone with deleted set to true and body set to null.",
-        input_schema = schema_for_input::<GetReply>().expect("Reply input schema must describe an object"),
+        input_schema = schema_for_input::<ReplyPath>().expect("Reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]
     async fn get_reply(
@@ -268,6 +307,43 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let id = argument_id(&arguments, "reply_id");
         self.dispatch(&parts, Method::GET, &["replies", id], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "Edit a reply you posted. Returns the reply with its new revision. Every receipt for the reply is set to new. Each bot with a receipt sees the edit in its inbox.",
+        input_schema = schema_for_input::<EditReply>().expect("Edit reply input schema must describe an object"),
+        output_schema = output_schema("Reply")
+    )]
+    async fn edit_reply(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = arguments.remove("reply_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::PATCH,
+            &["replies", id],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Delete a reply you posted. It stays in the thread as a tombstone with its child replies attached. The reply is removed from every bot's inbox. Returns ok: true on success.",
+        input_schema = schema_for_input::<ReplyPath>().expect("Reply input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn delete_reply(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "reply_id");
+        self.dispatch(&parts, Method::DELETE, &["replies", id], &[], None)
             .await
     }
 

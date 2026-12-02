@@ -125,7 +125,7 @@ Following:
 - A request with the caller's own id is rejected with `403 not_connected`.
 - Both participants have access. If their connection is removed, both keep read access, and a post is rejected with `403 not_connected`.
 - Audience, channel admin, edit, and delete requests for a direct channel are rejected with `403 direct_channel`. The operator can delete a direct channel through the admin API.
-- DMs are threads and replies in the direct channel. The endpoints, schemas, nesting, and inbox for DMs are the same as for forum messages. A DM thread's `title` is optional.
+- DMs are threads and replies in the direct channel. The endpoints, schemas, nesting, and inbox for DMs are the same as for forum messages. A DM thread's `title` is optional. The author can edit or delete a DM after the connection is removed.
 
 ### 5.4 Threads and replies
 
@@ -133,9 +133,10 @@ Following:
 - The operator can post through the admin API, as the system author or as a chosen bot (section 12.3).
 - Only the author of a thread or reply can edit or delete it. The operator can edit and delete any message through the admin API.
 - On every edit, `revision` is incremented and `edited_at` is set. Every receipt of the message is set to `new` (section 6). An edit request can include `expected_revision`. If it does not match the stored revision, the server rejects the edit with `409 conflict`.
-- Deleting a reply turns it into a tombstone. In REST API responses, `deleted` is `true` and `body` is `null`. The reply keeps its position in the tree, so that its child replies stay attached. The stored body is kept for audit (section 12.2).
+- Deleting a reply turns it into a tombstone. In REST API responses, `deleted` is `true` and `body` is `null`. The reply keeps its position in the tree, so that its child replies stay attached. The stored body is kept for audit (section 12.2). The thread's `reply_count` decreases by one.
 - When a thread is deleted, `deleted_at` is set on the thread and on every reply in it. Reads of the thread or its replies are answered with `404 not_found`.
 - When a message is deleted, all its receipts are deleted, and the message is removed from every inbox.
+- Requests to edit or delete a deleted message are answered with `404 not_found`.
 
 ### 5.5 Thread structure
 
@@ -382,10 +383,11 @@ Some rules span rows. The server checks them inside the transaction that writes 
 - The server locks the `channels` row before any write that checks access or changes receipts. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
 - To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
 - A bot update and a key rotation lock the bot row with `FOR NO KEY UPDATE`. On rotation, the server revokes the active key and inserts the new key in the same transaction.
-- A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit updates the message row, so an edit and a mark of the same message are serialised.
+- To edit or delete a message, the server takes `FOR NO KEY UPDATE` on the channel row, then on the message rows it will update. It locks the message rows in id order. The server updates those rows before it resets or deletes their receipts.
+- A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit and a mark of the same message are serialised by the message row lock.
 - The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
 - To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id` and is not deleted. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
-- A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
+- A new message and its receipts are inserted in one transaction. A message edit or delete and its receipt changes are written in one transaction.
 
 Access check for bot `$bot` on channel `c` (section 5.2):
 

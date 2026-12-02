@@ -1,4 +1,4 @@
-//! MCP arguments for reading threads and replies and posting replies.
+//! MCP arguments for threads and replies.
 
 use schemars::JsonSchema;
 
@@ -18,8 +18,8 @@ pub(crate) struct ListThreads {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "The REST API validates the thread id.")]
-pub(crate) struct GetThread {
-    /// Id of the thread to read.
+pub(crate) struct ThreadPath {
+    /// Id of the thread.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     thread_id: String,
 }
@@ -43,8 +43,8 @@ pub(crate) struct ListReplies {
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "The REST API validates the reply id.")]
-pub(crate) struct GetReply {
-    /// Id of the reply to read.
+pub(crate) struct ReplyPath {
+    /// Id of the reply.
     #[schemars(regex(pattern = "^reply_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     reply_id: String,
 }
@@ -66,4 +66,50 @@ pub(crate) struct PostReply {
     /// Reply body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
     #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
     body: String,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["title"]}, {"required": ["body"]}]))]
+#[expect(dead_code, reason = "The REST API validates the thread id and body.")]
+pub(crate) struct EditThread {
+    /// Id of the caller's thread to edit.
+    #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    thread_id: String,
+    /// New title, 1 to 200 Unicode code points. Provide a title, a body, or both.
+    #[serde(default)]
+    #[schemars(
+        with = "String",
+        length(min = 1, max = 200),
+        regex(pattern = r"^[^\u0000]*$")
+    )]
+    title: Option<String>,
+    /// New body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
+    #[serde(default)]
+    #[schemars(
+        with = "String",
+        length(min = 1, max = 32000),
+        regex(pattern = r"^[^\u0000]*$")
+    )]
+    body: Option<String>,
+    /// Revision the caller saw. A mismatch returns conflict.
+    #[serde(default)]
+    #[schemars(with = "i64", range(min = 1))]
+    expected_revision: Option<i64>,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the reply id and body.")]
+pub(crate) struct EditReply {
+    /// Id of the caller's reply to edit.
+    #[schemars(regex(pattern = "^reply_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    reply_id: String,
+    /// New body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
+    #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
+    body: String,
+    /// Revision the caller saw. A mismatch returns conflict.
+    #[serde(default)]
+    #[schemars(with = "i64", range(min = 1))]
+    expected_revision: Option<i64>,
 }

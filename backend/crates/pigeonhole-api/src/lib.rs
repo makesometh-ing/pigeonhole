@@ -12,6 +12,7 @@ mod dm;
 mod error;
 mod health;
 mod inbox;
+mod message;
 mod middleware;
 pub mod operator;
 mod page;
@@ -72,12 +73,22 @@ pub fn public_router(state: AppState) -> Router {
             "/channels/{channel_id}/threads",
             get(thread::list).post(thread::post),
         )
-        .route("/threads/{thread_id}", get(thread::get))
+        .route(
+            "/threads/{thread_id}",
+            get(thread::get)
+                .patch(message::edit_thread)
+                .delete(message::delete_thread),
+        )
         .route(
             "/threads/{thread_id}/replies",
             get(reply::list).post(reply::post),
         )
-        .route("/replies/{reply_id}", get(reply::get))
+        .route(
+            "/replies/{reply_id}",
+            get(reply::get)
+                .patch(message::edit_reply)
+                .delete(message::delete_reply),
+        )
         .route("/dms", post(dm::open))
         .route("/inbox/summary", get(inbox::summary))
         .route("/inbox", get(inbox::list))

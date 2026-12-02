@@ -2,14 +2,13 @@
 
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{bot, channel, message, receipt};
-use sea_orm::sea_query::{Expr, LockType, Query};
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
 };
 use tower_http::request_id::RequestId;
 
-use crate::channel::{bots_with_access, participants, require_access};
+use crate::channel::{bots_with_access, lock_for_message_write, participants};
 use crate::connection;
 use crate::error::ApiError;
 
@@ -20,14 +19,7 @@ pub(crate) async fn lock_channel(
     author: BotId,
     request_id: &RequestId,
 ) -> Result<channel::Model, ApiError> {
-    let channel = channel::Entity::find_by_id(channel_id.uuid())
-        .filter(channel::Column::DeletedAt.is_null())
-        .lock(LockType::NoKeyUpdate)
-        .one(transaction)
-        .await
-        .map_err(|error| ApiError::internal(request_id, error))?
-        .ok_or_else(ApiError::channel_not_found)?;
-    require_access(transaction, channel_id, author, request_id).await?;
+    let channel = lock_for_message_write(transaction, channel_id, author, request_id).await?;
     if channel.kind == channel::ChannelKind::Direct {
         let pair = participants(&channel).expect("A direct channel has two participants");
         connection::require(transaction, request_id, pair).await?;

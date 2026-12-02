@@ -78,6 +78,18 @@ impl ApiError {
         self.status == StatusCode::NOT_FOUND
     }
 
+    pub(crate) fn forbidden(message: &'static str) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "forbidden", message)
+    }
+
+    pub(crate) fn revision_conflict() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "The expected revision does not match the current revision.",
+        )
+    }
+
     pub(crate) fn bot_not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Bot not found.")
     }

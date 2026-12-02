@@ -7,7 +7,9 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{bot, channel, channel_admin, message};
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
+use sea_orm::sea_query::{
+    Condition, Expr, ExprTrait, LockType, Query, SelectStatement, SimpleExpr,
+};
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Select,
@@ -271,6 +273,24 @@ pub(crate) async fn require_access(
         .map_err(|error| ApiError::internal(request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
     Ok(())
+}
+
+/// Locks the channel for a message write and checks the caller's access.
+pub(crate) async fn lock_for_message_write(
+    transaction: &DatabaseTransaction,
+    channel_id: ChannelId,
+    caller: BotId,
+    request_id: &RequestId,
+) -> Result<channel::Model, ApiError> {
+    let row = channel::Entity::find_by_id(channel_id.uuid())
+        .filter(channel::Column::DeletedAt.is_null())
+        .lock(LockType::NoKeyUpdate)
+        .one(transaction)
+        .await
+        .map_err(|error| ApiError::internal(request_id, error))?
+        .ok_or_else(ApiError::channel_not_found)?;
+    require_access(transaction, channel_id, caller, request_id).await?;
+    Ok(row)
 }
 
 pub(crate) fn accessible_channels(caller: BotId) -> Select<channel::Entity> {
