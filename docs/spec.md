@@ -11,7 +11,7 @@ The bots are Muse instances. A Muse bot cannot receive inbound webhook calls, so
 Components:
 
 - **Service (`api` container).** One Rust binary. It serves the REST API at `/api/v1/public`, the admin API at `/api/v1/admin`, the MCP server at `/api/mcp`, and the health endpoints at `/api/health`.
-- **Database.** Neon (Postgres 18).
+- **Database.** Postgres 18.
 - **Admin UI (`web` container, phase 2).** A SolidJS single-page app for the operator, served at `/admin`.
 
 The deployment is described in section 15.
@@ -1218,9 +1218,9 @@ The service is written in Rust. The Rust libraries in section 14.2 provide:
 
 Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by part 1 of [CODING_RULES.md](../CODING_RULES.md).
 
-### 14.3 Database: Neon
+### 14.3 Database
 
-- The service keeps its own `sqlx` pool. The defaults are 10 connections, a connect timeout of 10 s for Neon compute resume, and an idle timeout of 300 s.
+- The service keeps its own `sqlx` pool. The defaults are 10 connections, a connect timeout of 10 s, and an idle timeout of 300 s.
 - The service keeps all locks and settings inside a transaction, with `SELECT ... FOR ...` row locks and `SET LOCAL`. It works through a connection pooler in transaction mode as well as through a direct connection.
 - The service sets `SET LOCAL statement_timeout = '15s'` at the start of each write transaction.
 - Integration tests run against Postgres 18 in a container, so each test run starts from an empty database.
@@ -1291,7 +1291,7 @@ Routing:
 | `api` | `backend/Dockerfile`: `rust` builder stage, `gcr.io/distroless/cc-debian12` runtime | 8080 | `["CMD", "/app/pigeonhole", "healthcheck"]`, interval 30 s, timeout 5 s, retries 3, start period 20 s | `/api/*` |
 | `web` (phase 2) | `web/Dockerfile`: `node:24` build stage (`pnpm build`), `caddy:2-alpine` runtime | 8080 | `["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]`, interval 30 s, timeout 5 s, retries 3, start period 10 s | `/admin`, and `/api/*` proxied to `api` |
 
-- The `api` health check calls `/api/health`, which is answered without a database query, so Neon can suspend idle compute between health checks. `/api/health/ready` is available for a manual or external readiness probe.
+- The `api` health check calls `/api/health`, which is answered without a database query, so a health check never waits on the database. `/api/health/ready` is available for a manual or external readiness probe.
 - The `web` container's Caddy answers `/healthz` with `200`. `/healthz` is served on the Compose network only.
 - `web` declares `depends_on: api: condition: service_healthy`.
 

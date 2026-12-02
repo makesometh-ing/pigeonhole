@@ -74,9 +74,10 @@ Comments are for a person reading the code. They are read inline, next to the co
 - Write a comment only where the code can't be understood without it. Good names and types come first. A comment that repeats the code is deleted.
 - A comment says what the reader needs to know here: why the code is written this way, what a value means, or what goes wrong if it changes.
 - Each comment can be understood on its own. It doesn't send the reader to another file. It has no spec section numbers, tracker ids, review references, or links that the reader has to follow to understand it.
-   - Write: `// Neon can take several seconds to resume a suspended database.`
-   - Not: `// See spec section 14.3.`
-- A constant's comment gives its meaning and the reason for its value, when the name doesn't. `// Passwords shorter than this are rejected at start-up.` is a reason. `// See spec section 12.1.` isn't.
+   - Write: `// Passwords shorter than this are rejected at start-up, so a weak password can't be deployed.`
+   - Not: `// See spec section 12.1.`
+- A constant's comment gives its meaning and the reason for its value, when the name doesn't.
+- Comments describe this service. They don't name the products it is deployed with (such as the database provider or the hosting platform), and the code doesn't depend on them.
 - Doc comments (`///`, `//!`) follow the same rules. Their first sentence says what the item does, on one line.
 - These rules also cover `#[expect(..., reason = "...")]` text and test comments.
 
