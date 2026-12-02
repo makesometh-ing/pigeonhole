@@ -21,7 +21,7 @@ use crate::AppState;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::{ApiError, FieldError};
-use crate::page::{Page, PageQuery};
+use crate::page::PageQuery;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,28 +115,24 @@ pub(crate) async fn list(
     Extension(request_id): Extension<RequestId>,
     ApiQuery(query): ApiQuery<ChannelQuery>,
 ) -> Result<Response, ApiError> {
+    let page_request = query.page.parse()?;
     let kind = match query.kind.as_deref() {
         None => None,
         Some("forum") => Some(channel::ChannelKind::Forum),
         Some("direct") => Some(channel::ChannelKind::Direct),
         Some(_) => return Err(ApiError::invalid_field("kind", "Must be forum or direct.")),
     };
-    let mut channels = with_details(caller.id);
+    let mut channels = channel_responses(caller.id);
     if let Some(kind) = kind {
         channels = channels.filter(channel::Column::Kind.eq(kind));
     }
     let mut cursor = channels
         .cursor_by(channel::Column::Id)
         .into_model::<ChannelRow>();
-    let Page { data, next_cursor } = query
-        .page
+    let page = page_request
         .fetch(cursor.desc(), &state.db, &request_id, |row| row.channel.id)
         .await?;
-    let data = data.into_iter().map(Channel::from).collect();
-    Ok(super::json(
-        StatusCode::OK,
-        Page::<Channel> { data, next_cursor },
-    ))
+    Ok(super::json(StatusCode::OK, page.map(Channel::from)))
 }
 
 pub(crate) async fn get(
@@ -157,7 +153,7 @@ pub(crate) async fn get_for_caller(
     id: ChannelId,
     caller: BotId,
 ) -> Result<Option<Channel>, DbErr> {
-    with_details(caller)
+    channel_responses(caller)
         .filter(channel::Column::Id.eq(id.uuid()))
         .into_model::<ChannelRow>()
         .one(db)
@@ -165,7 +161,7 @@ pub(crate) async fn get_for_caller(
         .map(|row| row.map(Channel::from))
 }
 
-fn with_details(caller: BotId) -> Select<channel::Entity> {
+fn channel_responses(caller: BotId) -> Select<channel::Entity> {
     let threads = Query::select()
         .expr(message::Column::Id.count())
         .from(message::Entity)

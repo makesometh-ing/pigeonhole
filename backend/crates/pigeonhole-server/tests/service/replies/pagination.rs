@@ -1,6 +1,7 @@
 //! Cursor walks with inserts between pages.
 
 use anyhow::{Context, Result};
+use pigeonhole_domain::{ChannelId, ThreadId};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -111,6 +112,48 @@ fn data(page: &Value) -> Result<&[Value]> {
 }
 
 #[tokio::test]
+async fn list_queries_validate_pagination_before_access() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let reader = register(&service, &token, "Reader").await?;
+    let mcp = service.mcp(&reader.api_key).await?;
+    let channel_id = ChannelId::new();
+    let thread_id = ThreadId::new();
+    for (path, tool, arguments) in [
+        (
+            format!("{CHANNELS}/{channel_id}/threads"),
+            "list_threads",
+            json!({"channel_id": channel_id}),
+        ),
+        (
+            format!("{THREADS}/{thread_id}/replies"),
+            "list_replies",
+            json!({"thread_id": thread_id}),
+        ),
+    ] {
+        for (field, query, argument) in [
+            ("limit", "0", json!(0)),
+            ("cursor", "invalid", json!("invalid")),
+        ] {
+            let response = service
+                .request(Method::GET, &path)
+                .bearer_auth(&reader.api_key)
+                .query(&[(field, query)])
+                .send()
+                .await?;
+            let error = json_response(response, StatusCode::UNPROCESSABLE_ENTITY, "Error").await?;
+            assert_eq!(error["error"]["code"], "validation_failed");
+            assert_eq!(error["error"]["details"][0]["field"], field);
+            let mut arguments = arguments.clone();
+            arguments[field] = argument;
+            assert_eq!(tool_post(&mcp, tool, arguments, "Error").await?, error);
+        }
+    }
+    mcp.cancel().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn channels_page_newest_first_with_inserts() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
@@ -151,7 +194,7 @@ async fn direct_channels_page_newest_first_and_filter_forum_channels() -> Result
     let token = service.login().await?;
     let reader = register(&service, &token, "Reader").await?;
     let writer = register(&service, &token, "Writer").await?;
-    forum(&service, &reader).await?;
+    let forum = forum(&service, &reader).await?;
     let mcp = service.mcp(&reader.api_key).await?;
     let listing = Listing {
         service: &service,
@@ -162,6 +205,12 @@ async fn direct_channels_page_newest_first_and_filter_forum_channels() -> Result
         schema: "ChannelPage",
         query: &[("kind", "direct")],
         arguments: json!({}),
+    };
+    let all_channels = Listing {
+        tool: "list_channels",
+        query: &[],
+        arguments: json!({}),
+        ..listing
     };
     let mut expected = Vec::new();
     for index in 0..51 {
@@ -180,6 +229,7 @@ async fn direct_channels_page_newest_first_and_filter_forum_channels() -> Result
     }
     expected.reverse();
     let (single, default) = listing.first_pages().await?;
+    let first_channel = all_channels.page(Some(1), None).await?;
     connect(&service, &token, writer.id, reader.id).await?;
     let inserted = rest_post(
         &service,
@@ -192,6 +242,11 @@ async fn direct_channels_page_newest_first_and_filter_forum_channels() -> Result
     .await?;
     listing.assert_walk(single, Some(1), &expected).await?;
     listing.assert_walk(default, None, &expected).await?;
+    let mut all_expected = expected.clone();
+    all_expected.push(string(&forum, "id")?.to_owned());
+    all_channels
+        .assert_walk(first_channel, Some(1), &all_expected)
+        .await?;
     expected.insert(0, string(&inserted, "id")?.to_owned());
     listing
         .assert_walk(listing.page(None, None).await?, None, &expected)
@@ -257,6 +312,11 @@ async fn replies_page_oldest_first_with_inserts_and_a_parent_filter() -> Result<
         query: &[("parent_id", thread_id)],
         arguments: json!({"thread_id": thread_id, "parent_id": thread_id}),
     };
+    let whole_thread = Listing {
+        query: &[],
+        arguments: json!({"thread_id": thread_id}),
+        ..listing
+    };
     let request = json!({"body": "Confirmed."});
     let mut expected = Vec::new();
     for _ in 0..52 {
@@ -272,6 +332,7 @@ async fn replies_page_oldest_first_with_inserts_and_a_parent_filter() -> Result<
     )
     .await?;
     let (single, default) = listing.first_pages().await?;
+    let first_reply = whole_thread.page(Some(1), None).await?;
     let inserted = reply(&service, &author, thread_id, &request).await?;
     expected.push(string(&inserted, "id")?.to_owned());
     listing.assert_walk(single, Some(1), &expected).await?;
@@ -289,12 +350,10 @@ async fn replies_page_oldest_first_with_inserts_and_a_parent_filter() -> Result<
         nested.page(None, None).await?,
         json!({"data": [child], "next_cursor": null})
     );
-    let whole_thread = Listing {
-        query: &[],
-        arguments: json!({"thread_id": thread_id}),
-        ..nested
-    };
     expected.insert(52, string(&child, "id")?.to_owned());
+    whole_thread
+        .assert_walk(first_reply, Some(1), &expected)
+        .await?;
     whole_thread
         .assert_walk(whole_thread.page(None, None).await?, None, &expected)
         .await?;

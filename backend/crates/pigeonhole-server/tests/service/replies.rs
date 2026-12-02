@@ -11,8 +11,8 @@ use rmcp::model::ClientConfig;
 use rmcp::service::{RoleClient, RunningService};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +24,7 @@ use super::common::{
 const CHANNELS: &str = "/api/v1/public/channels";
 const THREADS: &str = "/api/v1/public/threads";
 const REPLIES: &str = "/api/v1/public/replies";
+const INBOX: &str = "/api/v1/public/inbox";
 const MARKS: &str = "/api/v1/public/inbox/marks";
 
 type McpClient = RunningService<RoleClient, ClientConfig>;
@@ -110,6 +111,30 @@ async fn assert_recipients(
     Ok(())
 }
 
+async fn assert_inbox_replies(
+    service: &TestService,
+    reader: &RegisteredBot,
+    expected: &[&Value],
+) -> Result<()> {
+    let rest = get(service, reader, INBOX, StatusCode::OK, "InboxPage").await?;
+    let mcp = service.mcp(&reader.api_key).await?;
+    let inbox = tool_post(&mcp, "list_inbox", json!({}), "InboxPage").await?;
+    assert_eq!(inbox, rest);
+    let replies: Vec<_> = inbox["data"]
+        .as_array()
+        .context("Missing inbox data")?
+        .iter()
+        .filter(|item| item["message"]["kind"] == "reply")
+        .map(|item| {
+            assert_eq!(item["state"], "new");
+            &item["message"]
+        })
+        .collect();
+    assert_eq!(replies, expected);
+    mcp.cancel().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn nested_replies_update_thread_and_channel_and_create_receipts() -> Result<()> {
     let service = TestService::start().await?;
@@ -174,6 +199,12 @@ async fn nested_replies_update_thread_and_channel_and_create_receipts() -> Resul
     assert_eq!(third_reply["parent_id"], second_reply["id"]);
     assert_eq!(third_reply["depth"], 3);
     assert_recipients(&db, &third_reply, &[first.id, third.id]).await?;
+    assert_inbox_replies(
+        &service,
+        &third,
+        &[&first_reply, &second_reply, &third_reply],
+    )
+    .await?;
 
     let thread = get(
         &service,
@@ -366,7 +397,6 @@ async fn direct_channel_replies_require_a_connection_and_stay_private() -> Resul
     assert_eq!(rest["last_message_at"], dm_reply["created_at"]);
     assert_eq!(tool_post(&mcp, "open_dm", request, "Channel").await?, rest);
     assert_private(&service, &other, channel_id, thread_id, reply_id).await?;
-    let reply_path = format!("{REPLIES}/{reply_id}");
     let replies_path = format!("{THREADS}/{thread_id}/replies");
 
     let [low, high] = if first.id.uuid() < second.id.uuid() {
@@ -397,15 +427,34 @@ async fn direct_channel_replies_require_a_connection_and_stay_private() -> Resul
         .await?,
         blocked
     );
-    assert_eq!(
-        get(&service, &second, &reply_path, StatusCode::OK, "Reply").await?,
-        dm_reply
-    );
-    assert_eq!(
-        get(&service, &second, &reply_path, StatusCode::OK, "Reply").await?,
-        dm_reply
-    );
+    assert_dm_history(&service, &second, &mcp, thread_id, &dm_reply).await?;
     mcp.cancel().await?;
+    Ok(())
+}
+
+async fn assert_dm_history(
+    service: &TestService,
+    reader: &RegisteredBot,
+    mcp: &McpClient,
+    thread_id: &str,
+    reply: &Value,
+) -> Result<()> {
+    let thread_path = format!("{THREADS}/{thread_id}");
+    let thread = get(service, reader, &thread_path, StatusCode::OK, "Thread").await?;
+    assert_eq!(thread["reply_count"], 1);
+    assert_eq!(thread["last_reply_at"], reply["created_at"]);
+    let arguments = json!({"thread_id": thread_id});
+    assert_eq!(
+        tool_post(mcp, "get_thread", arguments.clone(), "Thread").await?,
+        thread
+    );
+    let path = format!("{thread_path}/replies");
+    let replies = get(service, reader, &path, StatusCode::OK, "ReplyPage").await?;
+    assert_eq!(replies["data"], json!([reply]));
+    assert_eq!(
+        tool_post(mcp, "list_replies", arguments, "ReplyPage").await?,
+        replies
+    );
     Ok(())
 }
 
@@ -463,14 +512,6 @@ async fn deleted_thread_reads_return_not_found_and_reply_tombstones_keep_childre
     let thread_id = string(&root, "id")?;
     let parent = reply(&service, &author, thread_id, &json!({"body": "Parent"})).await?;
     let parent_id = string(&parent, "id")?;
-    let db = service.database.connect().await?;
-    message::ActiveModel {
-        id: Set(parent_id.parse::<ReplyId>()?.uuid()),
-        deleted_at: Set(Some(Utc::now())),
-        ..Default::default()
-    }
-    .update(&db)
-    .await?;
     let child = reply(
         &service,
         &author,
@@ -479,22 +520,16 @@ async fn deleted_thread_reads_return_not_found_and_reply_tombstones_keep_childre
     )
     .await?;
     let child_id = string(&child, "id")?;
-    let path = format!("{REPLIES}/{parent_id}");
-    let tombstone = get(&service, &author, &path, StatusCode::OK, "Reply").await?;
-    assert_eq!(tombstone["deleted"], true);
-    assert_eq!(tombstone["body"], Value::Null);
-    assert_eq!(child["parent_id"], parent_id);
-    assert_eq!(child["depth"], 2);
-    let replies_path = format!("{THREADS}/{thread_id}/replies");
-    let page = get(
-        &service,
-        &author,
-        &replies_path,
-        StatusCode::OK,
-        "ReplyPage",
-    )
+    let db = service.database.connect().await?;
+    message::ActiveModel {
+        id: Set(parent_id.parse::<ReplyId>()?.uuid()),
+        deleted_at: Set(Some(Utc::now())),
+        ..Default::default()
+    }
+    .update(&db)
     .await?;
-    assert_eq!(page["data"], json!([tombstone, child]));
+    assert_tombstone(&service, &author, &mcp, thread_id, parent_id, &child).await?;
+    let replies_path = format!("{THREADS}/{thread_id}/replies");
 
     message::Entity::update_many()
         .set(message::ActiveModel {
@@ -544,6 +579,59 @@ async fn deleted_thread_reads_return_not_found_and_reply_tombstones_keep_childre
         assert_eq!(tool_post(&mcp, tool, arguments, "Error").await?, error);
     }
     mcp.cancel().await?;
+    Ok(())
+}
+
+async fn assert_tombstone(
+    service: &TestService,
+    author: &RegisteredBot,
+    mcp: &McpClient,
+    thread_id: &str,
+    parent_id: &str,
+    child: &Value,
+) -> Result<()> {
+    let replies_path = format!("{THREADS}/{thread_id}/replies");
+    let request = json!({"parent_id": parent_id, "body": "Reply to a deleted parent"});
+    let error = rest_post(
+        service,
+        &author.api_key,
+        &replies_path,
+        &request,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Error",
+    )
+    .await?;
+    assert_eq!(error["error"]["code"], "validation_failed");
+    assert_eq!(error["error"]["details"][0]["field"], "parent_id");
+    let mut arguments = request;
+    arguments["thread_id"] = json!(thread_id);
+    assert_eq!(
+        tool_post(mcp, "post_reply", arguments, "Error").await?,
+        error
+    );
+
+    let path = format!("{REPLIES}/{parent_id}");
+    let tombstone = get(service, author, &path, StatusCode::OK, "Reply").await?;
+    assert_eq!(tombstone["deleted"], true);
+    assert_eq!(tombstone["body"], Value::Null);
+    assert_eq!(child["parent_id"], parent_id);
+    assert_eq!(child["depth"], 2);
+    assert_eq!(
+        tool_post(mcp, "get_reply", json!({"reply_id": parent_id}), "Reply").await?,
+        tombstone
+    );
+    let page = get(service, author, &replies_path, StatusCode::OK, "ReplyPage").await?;
+    assert_eq!(page["data"], json!([tombstone, child]));
+    assert_eq!(
+        tool_post(
+            mcp,
+            "list_replies",
+            json!({"thread_id": thread_id}),
+            "ReplyPage"
+        )
+        .await?,
+        page
+    );
     Ok(())
 }
 
@@ -644,65 +732,85 @@ async fn message_reads_and_reply_posts_validate_id_prefixes() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn reply_waiting_on_a_channel_lock_checks_the_thread_after_the_wait() -> Result<()> {
-    let service = TestService::start().await?;
-    let token = service.login().await?;
-    let author = register(&service, &token, "Author").await?;
-    let forum = forum(&service, &author).await?;
-    let channel_id = string(&forum, "id")?;
-    let root = thread(&service, &author, channel_id).await?;
-    let thread_id = string(&root, "id")?;
-    let db = service.database.connect().await?;
-    let delete = db.begin().await?;
-    channel::Entity::find_by_id(channel_id.parse::<ChannelId>()?.uuid())
-        .lock(LockType::NoKeyUpdate)
-        .one(&delete)
-        .await?
-        .context("Missing channel")?;
-    message::ActiveModel {
-        id: Set(thread_id.parse::<ThreadId>()?.uuid()),
-        deleted_at: Set(Some(Utc::now())),
-        ..Default::default()
-    }
-    .update(&delete)
-    .await?;
-    let blocker = delete
+async fn backend_pid(transaction: &DatabaseTransaction) -> Result<i32> {
+    Ok(transaction
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT pg_backend_pid() AS pid",
         ))
         .await?
         .context("Missing Postgres backend pid")?
-        .try_get("", "pid")?;
-    let path = format!("{THREADS}/{thread_id}/replies");
-    let request = json!({"body": "While the thread is deleted"});
-    let (error, ()) = tokio::try_join!(
-        rest_post(
-            &service,
-            &author.api_key,
-            &path,
-            &request,
-            StatusCode::NOT_FOUND,
-            "Error"
-        ),
-        async {
-            wait_for_blocked_request(&db, blocker).await?;
-            delete.commit().await?;
-            Ok(())
+        .try_get("", "pid")?)
+}
+
+#[tokio::test]
+async fn reply_rechecks_thread_and_channel_after_waiting_for_channel_lock() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let author = register(&service, &token, "Author").await?;
+    let db = service.database.connect().await?;
+    for delete_channel in [false, true] {
+        let forum = forum(&service, &author).await?;
+        let channel_id = string(&forum, "id")?;
+        let root = thread(&service, &author, channel_id).await?;
+        let thread_id = string(&root, "id")?;
+        let delete = db.begin().await?;
+        let id = channel_id.parse::<ChannelId>()?.uuid();
+        channel::Entity::find_by_id(id)
+            .lock(LockType::NoKeyUpdate)
+            .one(&delete)
+            .await?
+            .context("Missing channel")?;
+        if delete_channel {
+            channel::ActiveModel {
+                id: Set(id),
+                deleted_at: Set(Some(Utc::now())),
+                ..Default::default()
+            }
+            .update(&delete)
+            .await?;
+        } else {
+            message::ActiveModel {
+                id: Set(thread_id.parse::<ThreadId>()?.uuid()),
+                deleted_at: Set(Some(Utc::now())),
+                ..Default::default()
+            }
+            .update(&delete)
+            .await?;
         }
-    )?;
-    assert_eq!(error["error"]["code"], "not_found");
-    let channel = get(
-        &service,
-        &author,
-        &format!("{CHANNELS}/{channel_id}"),
-        StatusCode::OK,
-        "Channel",
-    )
-    .await?;
-    assert_eq!(channel["thread_count"], 0);
-    assert_eq!(channel["last_message_at"], root["created_at"]);
+        let blocker = backend_pid(&delete).await?;
+        let path = format!("{THREADS}/{thread_id}/replies");
+        let request = json!({"body": "While the thread is deleted"});
+        let (error, ()) = tokio::try_join!(
+            rest_post(
+                &service,
+                &author.api_key,
+                &path,
+                &request,
+                StatusCode::NOT_FOUND,
+                "Error",
+            ),
+            async {
+                wait_for_blocked_request(&db, blocker).await?;
+                delete.commit().await?;
+                Ok(())
+            }
+        )?;
+        assert_eq!(error["error"]["code"], "not_found");
+        assert_eq!(error["error"]["message"], "Thread not found.");
+        if !delete_channel {
+            let channel = get(
+                &service,
+                &author,
+                &format!("{CHANNELS}/{channel_id}"),
+                StatusCode::OK,
+                "Channel",
+            )
+            .await?;
+            assert_eq!(channel["thread_count"], 0);
+            assert_eq!(channel["last_message_at"], root["created_at"]);
+        }
+    }
     Ok(())
 }
 
@@ -719,18 +827,33 @@ async fn concurrent_replies_and_a_mark_keep_thread_and_receipt_state() -> Result
     let first_body = json!({"body": "First"});
     let second_body = json!({"body": "Second"});
     let mark = json!({"messages": [{"message_id": thread_id, "revision": 1}]});
-    let (first, second, mark) = tokio::try_join!(
-        reply(&service, &author, thread_id, &first_body),
-        reply(&service, &reader, thread_id, &second_body),
-        rest_post(
-            &service,
-            &reader.api_key,
-            MARKS,
-            &mark,
-            StatusCode::OK,
-            "MarkResponse"
-        ),
-    )?;
+    let db = service.database.connect().await?;
+    let lock = db.begin().await?;
+    message::Entity::find_by_id(thread_id.parse::<ThreadId>()?.uuid())
+        .lock(LockType::Share)
+        .one(&lock)
+        .await?
+        .context("Missing thread")?;
+    let blocker = backend_pid(&lock).await?;
+    let (first, (mark, second, ())) =
+        tokio::try_join!(reply(&service, &author, thread_id, &first_body), async {
+            wait_for_blocked_request(&db, blocker).await?;
+            tokio::try_join!(
+                rest_post(
+                    &service,
+                    &reader.api_key,
+                    MARKS,
+                    &mark,
+                    StatusCode::OK,
+                    "MarkResponse",
+                ),
+                reply(&service, &reader, thread_id, &second_body),
+                async {
+                    lock.commit().await?;
+                    Ok(())
+                },
+            )
+        },)?;
     let updated = get(
         &service,
         &reader,
@@ -747,18 +870,12 @@ async fn concurrent_replies_and_a_mark_keep_thread_and_receipt_state() -> Result
         "Channel",
     )
     .await?;
-    let latest = if string(&first, "id")? > string(&second, "id")? {
-        &first
-    } else {
-        &second
-    };
     assert_eq!(updated["reply_count"], 2);
-    assert_eq!(updated["last_reply_at"], latest["created_at"]);
-    assert_eq!(channel["last_message_at"], latest["created_at"]);
+    assert_eq!(updated["last_reply_at"], second["created_at"]);
+    assert_eq!(channel["last_message_at"], second["created_at"]);
     assert_eq!(updated["revision"], 1);
     assert_eq!(mark["results"][0]["outcome"], "updated");
     assert_eq!(mark["results"][0]["state"], "done");
-    let db = service.database.connect().await?;
     assert_recipients(&db, &first, &[reader.id]).await?;
     assert_recipients(&db, &second, &[author.id]).await?;
     Ok(())

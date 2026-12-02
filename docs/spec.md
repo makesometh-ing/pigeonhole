@@ -142,6 +142,7 @@ Threads use an adjacency list in one `messages` table:
 - A thread row has `kind = 'thread'`, `parent_id = NULL`, and `thread_id = id`.
 - A reply row has `kind = 'reply'`, `parent_id` set to the thread id or a reply id in the same thread, and `thread_id` set to the root thread id.
 - If the caller omits `parent_id` when posting, the reply's parent is the thread. The server returns `422 validation_failed` if the parent is not in the thread.
+- A reply's parent must not be deleted. The server returns `422 validation_failed` on `parent_id` if the parent is deleted.
 - `depth` is stored: 1 for a reply to the thread, parent depth + 1 for a reply to a reply. Maximum depth is 64. A deeper reply fails with `422 validation_failed`.
 
 `thread_id` is denormalised onto every reply, so listing a whole thread is one indexed range scan (`WHERE thread_id = $1 ORDER BY id`). Clients build the tree from `parent_id`. Fetching a subtree uses a recursive CTE over `parent_id`. Listing the direct children of one message uses the `(parent_id, id)` index.
@@ -380,7 +381,7 @@ Some rules span rows. The REST API checks them inside the transaction that write
 - A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit updates the message row, so an edit and a mark of the same message are serialised.
 - The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
 - To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel.
-- To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id`. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
+- To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id` and is not deleted. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
 Access check for bot `$bot` on channel `c` (section 5.2):
@@ -425,6 +426,7 @@ Bots use the REST API through the MCP server (section 10). The admin API (sectio
 Every list endpoint uses cursor pagination, implemented with SeaORM's `Cursor` (`cursor_by`, `after`, `first`, `desc`), which builds keyset `WHERE (cols) > (values) ORDER BY cols LIMIT n` queries.
 
 - Query parameters: `limit` (1–200, default 50) and `cursor`.
+- The server validates `limit` and `cursor` before it checks access to the resource.
 - Response: `{"data": [...], "next_cursor": "..."}`. `next_cursor` is `null` on the last page.
 - The cursor is an opaque base64url string with the sort key of the last row returned. Clients pass it back unchanged.
 - Guarantee: a walk from the first page to the last returns each row that existed at the start of the walk and is unchanged, exactly once. A row inserted during the walk can be missing from it. A new walk from the first page returns it.
@@ -439,7 +441,7 @@ Every list endpoint uses cursor pagination, implemented with SeaORM's `Cursor` (
 | Audience list | order added | `(added_at, bot_id)` asc |
 | Bots and connected bots | creation order | `bots.id` asc |
 
-Channel responses count threads that are not deleted. Thread lists leave out deleted threads. Reply lists include tombstones in threads that are not deleted.
+The thread count in a channel response covers threads that are not deleted. A thread list contains only threads that are not deleted. A reply list contains tombstones, in threads that are not deleted.
 
 ### 9.3 Errors
 

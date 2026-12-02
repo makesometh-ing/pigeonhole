@@ -21,7 +21,7 @@ use crate::AppState;
 use crate::body::ApiQuery;
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::ApiError;
-use crate::page::{Page, PageQuery};
+use crate::page::PageQuery;
 use crate::reply::Reply;
 use crate::thread::Thread;
 
@@ -137,6 +137,7 @@ pub(crate) async fn list(
     Extension(request_id): Extension<RequestId>,
     ApiQuery(query): ApiQuery<InboxQuery>,
 ) -> Result<Response, ApiError> {
+    let page_request = query.page.parse()?;
     let mut cursor = receipt::Entity::find()
         .find_also_related(message::Entity)
         .and_also_related(channel::Entity)
@@ -145,15 +146,13 @@ pub(crate) async fn list(
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
         .cursor_by(receipt::Column::MessageId);
-    let Page { data, next_cursor } = query
-        .page
+    let page = page_request
         .fetch(&mut cursor, &state.db, &request_id, |(receipt, _, _)| {
             receipt.message_id
         })
         .await?;
-    let data = data
-        .into_iter()
-        .map(|(receipt, message, channel)| {
+    let page = page
+        .try_map(|(receipt, message, channel)| {
             let (Some(message), Some(channel)) = (message, channel) else {
                 return Err(DbErr::Custom(
                     "Receipt is missing its message or channel.".to_owned(),
@@ -171,10 +170,6 @@ pub(crate) async fn list(
                 done_at: receipt.done_at,
             })
         })
-        .collect::<Result<_, _>>()
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    Ok(super::json(
-        StatusCode::OK,
-        Page::<InboxItem> { data, next_cursor },
-    ))
+    Ok(super::json(StatusCode::OK, page))
 }

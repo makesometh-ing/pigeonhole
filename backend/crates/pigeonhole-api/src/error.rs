@@ -74,6 +74,10 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Reply not found.")
     }
 
+    pub(crate) fn is_not_found(&self) -> bool {
+        self.status == StatusCode::NOT_FOUND
+    }
+
     pub(crate) fn bot_not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Bot not found.")
     }

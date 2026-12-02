@@ -20,7 +20,7 @@ use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::channel::{accessible_channels, require_access};
 use crate::error::ApiError;
-use crate::page::{Page, PageQuery};
+use crate::page::PageQuery;
 use crate::posting;
 
 #[derive(Deserialize)]
@@ -91,18 +91,15 @@ pub(crate) async fn list(
     ApiPath(channel_id): ApiPath<ChannelId>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Response, ApiError> {
+    let page_request = query.parse()?;
     require_access(&state.db, channel_id, caller.id, &request_id).await?;
     let mut cursor = readable_threads(caller.id)
         .filter(message::Column::ChannelId.eq(channel_id.uuid()))
         .cursor_by(message::Column::Id);
-    let Page { data, next_cursor } = query
+    let page = page_request
         .fetch(cursor.desc(), &state.db, &request_id, |row| row.id)
         .await?;
-    let data = data.into_iter().map(Thread::from).collect();
-    Ok(super::json(
-        StatusCode::OK,
-        Page::<Thread> { data, next_cursor },
-    ))
+    Ok(super::json(StatusCode::OK, page.map(Thread::from)))
 }
 
 pub(crate) fn live_threads() -> Select<message::Entity> {

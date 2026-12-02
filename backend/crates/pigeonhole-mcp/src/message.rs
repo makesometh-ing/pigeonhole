@@ -31,7 +31,8 @@ pub(crate) struct ListReplies {
     /// Id of the thread whose replies to list.
     #[schemars(regex(pattern = "^thread_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     thread_id: String,
-    /// List direct children of this thread or reply id. Omit it to list all replies.
+    /// Id of a thread or reply. Lists only the replies whose parent it is.
+    /// Omit it to list every reply in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = "^(thread|reply)_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     parent_id: Option<String>,

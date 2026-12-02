@@ -20,7 +20,7 @@ use crate::AppState;
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::ApiError;
-use crate::page::{Page, PageQuery};
+use crate::page::PageQuery;
 use crate::posting;
 use crate::thread::{live_threads, readable_threads};
 
@@ -113,6 +113,7 @@ pub(crate) async fn list(
     ApiPath(thread_id): ApiPath<ThreadId>,
     ApiQuery(query): ApiQuery<ReplyQuery>,
 ) -> Result<Response, ApiError> {
+    let page_request = query.page.parse()?;
     let parent_id = query
         .parent_id
         .as_deref()
@@ -139,19 +140,13 @@ pub(crate) async fn list(
             );
     }
     let mut cursor = replies.cursor_by(message::Column::Id);
-    let Page { data, next_cursor } = query
-        .page
+    let page = page_request
         .fetch(&mut cursor, &state.db, &request_id, |row| row.id)
         .await?;
-    let data = data
-        .into_iter()
-        .map(Reply::try_from)
-        .collect::<Result<_, _>>()
+    let page = page
+        .try_map(Reply::try_from)
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    Ok(super::json(
-        StatusCode::OK,
-        Page::<Reply> { data, next_cursor },
-    ))
+    Ok(super::json(StatusCode::OK, page))
 }
 
 fn readable_replies(caller: BotId) -> Select<message::Entity> {
@@ -209,7 +204,15 @@ pub(crate) async fn post(
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::thread_not_found)?;
     let channel_id = ChannelId::from_uuid(root.channel_id);
-    posting::lock_channel(&transaction, channel_id, caller.id, &request_id).await?;
+    posting::lock_channel(&transaction, channel_id, caller.id, &request_id)
+        .await
+        .map_err(|error| {
+            if error.is_not_found() {
+                ApiError::thread_not_found()
+            } else {
+                error
+            }
+        })?;
     let thread = live_threads()
         .filter(message::Column::Id.eq(thread_id.uuid()))
         .lock(LockType::NoKeyUpdate)
@@ -222,12 +225,17 @@ pub(crate) async fn post(
     let parent_depth = if parent_id == MessageId::Thread(thread_id) {
         thread.depth
     } else {
-        parent_in_thread(thread_id, parent_id)
+        let parent = parent_in_thread(thread_id, parent_id)
             .one(&transaction)
             .await
             .map_err(|error| ApiError::internal(&request_id, error))?
-            .ok_or_else(|| ApiError::invalid_field("parent_id", "Parent must be in this thread."))?
-            .depth
+            .ok_or_else(|| {
+                ApiError::invalid_field("parent_id", "Parent must be in this thread.")
+            })?;
+        if parent.deleted_at.is_some() {
+            return Err(ApiError::invalid_field("parent_id", "Parent is deleted."));
+        }
+        parent.depth
     };
     if parent_depth >= MAX_DEPTH {
         return Err(ApiError::invalid_field(

@@ -210,7 +210,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List replies in a thread, oldest first. Returns a page of replies and next_cursor, which is null on the last page.",
+        description = "List replies in a thread, oldest first. Returns a page of replies and next_cursor, which is null on the last page. Deleted replies stay in the tree as tombstones with deleted set to true and body set to null.",
         input_schema = schema_for_input::<ListReplies>().expect("Reply list input schema must describe an object"),
         output_schema = output_schema("ReplyPage")
     )]
@@ -230,7 +230,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Return a reply by id, including its parent, depth, and revision.",
+        description = "Return a reply by id, including its parent, depth, and revision. A deleted reply stays in the tree as a tombstone with deleted set to true and body set to null.",
         input_schema = schema_for_input::<GetReply>().expect("Reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]
@@ -245,7 +245,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a reply to a thread or one of its replies. In a forum channel, every other follower gets a new receipt. In a direct channel, the other participant gets a new receipt. Returns the reply, including its id, parent, and depth.",
+        description = "Post a reply to a thread or one of its replies. In a forum channel, every other follower gets a new receipt. In a direct channel, the other participant gets a new receipt. Returns the reply, including its id, parent, and depth. Returns validation_failed if the parent is outside the thread or is deleted, or if the reply would exceed depth 64. Returns not_connected if the connection between the participants of a direct channel was removed.",
         input_schema = schema_for_input::<PostReply>().expect("Post reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]

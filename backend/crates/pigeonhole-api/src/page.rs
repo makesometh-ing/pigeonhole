@@ -18,13 +18,34 @@ pub(crate) struct PageQuery {
     cursor: Option<String>,
 }
 
-#[derive(Serialize)]
-pub(crate) struct Page<T> {
-    pub(crate) data: Vec<T>,
-    pub(crate) next_cursor: Option<String>,
+pub(crate) struct PageRequest {
+    limit: u64,
+    after: Option<Uuid>,
 }
 
-impl PageQuery {
+#[derive(Serialize)]
+pub(crate) struct Page<T> {
+    data: Vec<T>,
+    next_cursor: Option<String>,
+}
+
+impl<T> Page<T> {
+    pub(crate) fn map<U>(self, map: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            data: self.data.into_iter().map(map).collect(),
+            next_cursor: self.next_cursor,
+        }
+    }
+
+    pub(crate) fn try_map<U, E>(self, map: impl FnMut(T) -> Result<U, E>) -> Result<Page<U>, E> {
+        Ok(Page {
+            data: self.data.into_iter().map(map).collect::<Result<_, _>>()?,
+            next_cursor: self.next_cursor,
+        })
+    }
+}
+
+impl PageRequest {
     pub(crate) async fn fetch<S: SelectorTrait>(
         &self,
         cursor: &mut Cursor<S>,
@@ -32,8 +53,8 @@ impl PageQuery {
         request_id: &RequestId,
         id: impl FnOnce(&S::Item) -> Uuid,
     ) -> Result<Page<S::Item>, ApiError> {
-        let limit = self.limit()?;
-        if let Some(after) = self.cursor()? {
+        let limit = self.limit;
+        if let Some(after) = self.after {
             cursor.after(after);
         }
 
@@ -51,6 +72,15 @@ impl PageQuery {
             None
         };
         Ok(Page { data, next_cursor })
+    }
+}
+
+impl PageQuery {
+    pub(crate) fn parse(&self) -> Result<PageRequest, ApiError> {
+        Ok(PageRequest {
+            limit: self.limit()?,
+            after: self.cursor()?,
+        })
     }
 
     fn limit(&self) -> Result<u64, ApiError> {
