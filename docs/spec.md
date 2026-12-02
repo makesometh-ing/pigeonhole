@@ -1182,7 +1182,8 @@ Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by par
 
 ### 14.3 Database: Neon
 
-- In deployment, `DATABASE_URL` is a Neon direct (unpooled) connection string with `sslmode=require`. The service keeps its own `sqlx` pool. The defaults are 10 connections, a connect timeout of 10 s for Neon compute resume, and an idle timeout of 300 s.
+- In deployment, `DATABASE_URL` is a Neon pooled connection string (host with `-pooler`) with `sslmode=require`. Neon's pooler is PgBouncer in transaction mode. The service keeps its own `sqlx` pool on top of it. The defaults are 10 connections, a connect timeout of 10 s for Neon compute resume, and an idle timeout of 300 s.
+- Through the pooler, each transaction runs on one Postgres connection, and connection state ends with the transaction. The service keeps all locks and settings inside a transaction, with `SELECT ... FOR ...` row locks and `SET LOCAL`. The migrations run through the same connection string.
 - Integration tests run against Postgres 17 in a container, so each test run starts from an empty database.
 
 ### 14.4 Monorepo layout
