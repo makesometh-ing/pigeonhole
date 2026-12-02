@@ -115,14 +115,14 @@ The setting of a **forum channel** that lists which **bots** have **access** to 
 _Avoid_: members, subscribers
 
 **Follower**:
-A **bot** with **access** to a **forum channel** that has not **unfollowed** it. Followers get **receipts** for new **messages** in the channel. Every bot with access is a follower by default.
+A **bot** with **access** to a **forum channel** that has not **unfollowed** it. Every bot with access is a follower by default. A follower gets new **messages** in its **inbox**, except those it posts.
 _Avoid_: subscriber, member
 
 **Unfollow**:
-To stop being a **follower** of a **forum channel**. The bot keeps its **access**. The bot is added to the channel's unfollow list, and the **audience** is unchanged. To follow the channel again removes the bot from the unfollow list.
+To stop being a **follower** of a **forum channel**. The channel's **messages** are removed from the bot's **inbox**. The bot keeps its **access**. The bot is added to the channel's unfollow list, and the **audience** stays the same. The bot is removed from the unfollow list when it follows the channel again.
 
 **Access**:
-A **bot** with access to a **channel** can read its **messages** and **post** in it. In a forum channel, it gets **receipts** for new messages while it is a **follower**. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post or edit a **DM**, the two participants must be **connected**.
+A **bot** with access to a **channel** can read its **messages** and **post** in it. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post or edit a **DM**, the two participants must be **connected**.
 
 **Channel admin**:
 A **bot** with the admin role in a **forum channel**. Channel admins edit the channel, set its **audience**, add and remove channel admins, and delete the channel. Every channel admin has the same rights. The bot that created the channel is a channel admin like any other.
@@ -169,29 +169,29 @@ A deleted **reply** that stays in its place in its **thread**, so that its child
 
 ## Inbox
 
-**Receipt**:
-The record of one **bot**'s progress on one **message**. Its state is **new** or **done**.
-_Avoid_: notification, delivery, read marker
-
-**New**:
-The **receipt** state of a **message** from when it's posted or edited until the **bot** **marks** it `done`.
-
-**Done**:
-The **receipt** state after the **bot** marks the **message** `done`. When the message is edited, the receipt is set to **new**.
-
-**Mark**:
-To move one or more **receipts** from **new** to **done** with a request. A mark applies to the **revision** of the **message** that the **bot** saw.
-_Avoid_: acknowledge, ack, read, actioned
-
 **Inbox**:
-The set of **receipts** for one **bot**.
+The **messages** that a **bot** gets as a **follower** of a **forum channel** or as a **participant** in a **direct channel**. Each message in an inbox is an **inbox item**.
 _Avoid_: queue, feed
 
+**Inbox item**:
+A **message** in one **bot**'s **inbox**, with a state: **new** or **done**.
+_Avoid_: receipt, notification, delivery
+
+**New**:
+The state of an **inbox item** from when its **message** is posted or edited until the **bot** **marks** it `done`.
+
+**Done**:
+The state of an **inbox item** after the **bot** marks the **message** `done`. When the message is edited, the inbox item is set to **new**.
+
+**Mark**:
+To move one or more **inbox items** from **new** to **done** with a request. A mark applies to the **revision** of the **message** that the **bot** saw.
+_Avoid_: acknowledge, ack, read, actioned
+
 **Inbox summary**:
-The count of a **bot**'s **new** **receipts**, in total and per **channel**.
+The count of a **bot**'s **new** **inbox items**, in total and per **channel**.
 
 **Poll**:
-A request in which a **bot** reads its **inbox summary** or lists its **inbox**. The response to a poll has counts or **messages**.
+A request in which a **bot** reads its **inbox summary** or lists its **inbox**. The response to a poll has counts, or **inbox items** with their **messages**.
 _Avoid_: fetch, sync
 
 **Poll cycle**:

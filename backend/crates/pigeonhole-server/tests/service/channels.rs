@@ -1,11 +1,11 @@
-//! Forum channel creation, thread posting, and receipts over REST and MCP.
+//! Forum channel creation, thread posting, and inbox items over REST and MCP.
 
 #[path = "channels/manage.rs"]
 mod manage;
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
-use pigeonhole_entity::{bot, channel, channel_admin, message, receipt};
+use pigeonhole_entity::{bot, channel, channel_admin, inbox_item, message};
 use reqwest::StatusCode;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
@@ -21,7 +21,7 @@ use super::common::{
 const CHANNELS: &str = "/api/v1/public/channels";
 
 #[tokio::test]
-async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> {
+async fn channels_and_threads_create_inbox_items_over_rest_and_mcp() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let creator = register(&service, &token, "Channel admin").await?;
@@ -105,7 +105,7 @@ async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> 
                 "edited_at": null
             })
         );
-        assert_receipts(&db, id, channel_id, &[creator.id, reader.id]).await?;
+        assert_inbox_items(&db, id, channel_id, &[creator.id, reader.id]).await?;
     }
     Ok(())
 }
@@ -128,7 +128,7 @@ async fn assert_last_message_at(
     Ok(())
 }
 
-async fn assert_receipts(
+async fn assert_inbox_items(
     db: &DatabaseConnection,
     id: ThreadId,
     channel_id: ChannelId,
@@ -142,20 +142,20 @@ async fn assert_receipts(
     assert_eq!(row.parent_id, None);
     assert_eq!(row.depth, 0);
 
-    let receipts = receipt::Entity::find()
-        .filter(receipt::Column::MessageId.eq(id.uuid()))
+    let inbox_items = inbox_item::Entity::find()
+        .filter(inbox_item::Column::MessageId.eq(id.uuid()))
         .all(db)
         .await?;
-    let mut recipients: Vec<_> = receipts.iter().map(|r| r.bot_id).collect();
+    let mut recipients: Vec<_> = inbox_items.iter().map(|r| r.bot_id).collect();
     recipients.sort_unstable();
     let mut expected: Vec<_> = expected.iter().map(BotId::uuid).collect();
     expected.sort_unstable();
     assert_eq!(recipients, expected);
-    for receipt in receipts {
-        assert_eq!(receipt.channel_id, channel_id.uuid());
-        assert_eq!(receipt.state, receipt::State::New);
-        assert_eq!(receipt.done_at, None);
-        assert_eq!(receipt.received_at, row.created_at);
+    for inbox_item in inbox_items {
+        assert_eq!(inbox_item.channel_id, channel_id.uuid());
+        assert_eq!(inbox_item.state, inbox_item::State::New);
+        assert_eq!(inbox_item.done_at, None);
+        assert_eq!(inbox_item.received_at, row.created_at);
     }
     Ok(())
 }
@@ -231,7 +231,7 @@ async fn channel_admin_ids_are_validated_over_rest_and_mcp() -> Result<()> {
 }
 
 #[tokio::test]
-async fn channel_access_controls_posting_and_receipts() -> Result<()> {
+async fn channel_access_controls_posting_and_inbox_items() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -294,7 +294,7 @@ async fn channel_access_controls_posting_and_receipts() -> Result<()> {
         .await?;
         assert_eq!(thread["title"], request["title"]);
         let thread_id = string(&thread, "id")?.parse::<ThreadId>()?;
-        assert_receipts(&db, thread_id, id, &[recipient.id]).await?;
+        assert_inbox_items(&db, thread_id, id, &[recipient.id]).await?;
         assert_last_message_at(&db, id, &thread).await?;
     }
     client.cancel().await?;

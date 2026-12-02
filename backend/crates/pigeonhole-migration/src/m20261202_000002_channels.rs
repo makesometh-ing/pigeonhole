@@ -1,4 +1,4 @@
-//! Tables for channels, channel admins, messages, and receipts.
+//! Tables for channels, channel admins, messages, and inbox items.
 
 use sea_orm_migration::prelude::{
     ConnectionTrait, DbErr, DeriveMigrationName, MigrationTrait, SchemaManager, async_trait,
@@ -72,7 +72,7 @@ impl MigrationTrait for Migration {
                 CREATE INDEX messages_thread ON messages (thread_id, id);
                 CREATE INDEX messages_parent ON messages (parent_id, id);
 
-                CREATE TABLE receipts (
+                CREATE TABLE inbox_items (
                   bot_id      uuid NOT NULL REFERENCES bots(id),
                   message_id  uuid NOT NULL,
                   channel_id  uuid NOT NULL,
@@ -83,9 +83,9 @@ impl MigrationTrait for Migration {
                   FOREIGN KEY (message_id, channel_id) REFERENCES messages (id, channel_id),
                   CHECK ((state = 'new' AND done_at IS NULL) OR (state = 'done' AND done_at IS NOT NULL))
                 );
-                CREATE INDEX receipts_inbox ON receipts (bot_id, state, message_id);
-                CREATE INDEX receipts_channel ON receipts (bot_id, channel_id, state);
-                CREATE INDEX receipts_message ON receipts (message_id);
+                CREATE INDEX inbox_items_inbox ON inbox_items (bot_id, state, message_id);
+                CREATE INDEX inbox_items_channel ON inbox_items (bot_id, channel_id, state);
+                CREATE INDEX inbox_items_message ON inbox_items (message_id);
                 ",
             )
             .await?;
@@ -96,7 +96,7 @@ impl MigrationTrait for Migration {
         manager
             .get_connection()
             .execute_unprepared(
-                "DROP TABLE receipts; DROP TABLE messages; DROP TABLE channel_admins; DROP TABLE channels;",
+                "DROP TABLE inbox_items; DROP TABLE messages; DROP TABLE channel_admins; DROP TABLE channels;",
             )
             .await?;
         Ok(())

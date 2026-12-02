@@ -6,8 +6,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};
+use pigeonhole_entity::inbox_item;
 use pigeonhole_entity::message::{self, MessageKind};
-use pigeonhole_entity::receipt;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
@@ -153,14 +153,14 @@ async fn edit(
         update.body = Set(body);
     }
     let edited = update.update(&transaction).await.map_err(internal)?;
-    receipt::Entity::update_many()
-        .set(receipt::ActiveModel {
-            state: Set(receipt::State::New),
+    inbox_item::Entity::update_many()
+        .set(inbox_item::ActiveModel {
+            state: Set(inbox_item::State::New),
             done_at: Set(None),
             received_at: Set(now),
             ..Default::default()
         })
-        .filter(receipt::Column::MessageId.eq(row.id))
+        .filter(inbox_item::Column::MessageId.eq(row.id))
         .exec(&transaction)
         .await
         .map_err(internal)?;
@@ -235,9 +235,9 @@ async fn delete(
             .await
             .map_err(internal)?;
     }
-    receipt::Entity::delete_many()
+    inbox_item::Entity::delete_many()
         .filter(
-            receipt::Column::MessageId.in_subquery(
+            inbox_item::Column::MessageId.in_subquery(
                 message::Entity::find()
                     .filter(deleted)
                     .select_only()

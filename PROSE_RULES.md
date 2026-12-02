@@ -62,8 +62,8 @@ Banned forms, each with its reason:
 - "X was considered and set aside". The reader didn't see the options. The reader doesn't know what was considered. State the decision and the facts behind it.
 - "This is not a ...". The reader didn't assume it was. State what the thing is.
 - "Unlike the old design, ...". The reader didn't see the old design. Describe the current design.
-- "A poll changes nothing". The reader didn't assume that a poll changes a receipt. State what a poll does: a poll returns messages.
-- "Marking is the only way a receipt moves forward". The reader didn't ask about other ways. State the rule: marking moves a receipt to `done`.
+- "A poll changes nothing". The reader didn't assume that a poll changes an inbox item. Say that a poll returns inbox items with their messages.
+- "Marking is the only way an inbox item moves forward". The reader didn't ask about other ways. Say that marking sets the inbox item to `done`.
 
 To fix a banned sentence, delete it, or replace it with the fact the reader needs.
 

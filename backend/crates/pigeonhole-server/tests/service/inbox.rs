@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{ChannelId, ReplyId, ThreadId};
-use pigeonhole_entity::{channel, message, receipt};
+use pigeonhole_entity::{channel, inbox_item, message};
 use reqwest::{Method, StatusCode};
 use rmcp::model::ClientConfig;
 use rmcp::service::{RoleClient, RunningService};
@@ -234,7 +234,7 @@ async fn inbox_counts_and_single_item_pages_belong_to_the_caller() -> Result<()>
 }
 
 #[tokio::test]
-async fn inbox_returns_the_dm_receipt_to_the_other_participant() -> Result<()> {
+async fn dm_appears_in_the_other_participants_inbox() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -440,11 +440,11 @@ async fn inbox_lists_replies_and_leaves_out_deleted_messages_and_channels() -> R
     }
     .update(&db)
     .await?;
-    let active_receipt = receipt::Entity::find()
-        .filter(receipt::Column::MessageId.eq(active_id.uuid()))
+    let active_inbox_item = inbox_item::Entity::find()
+        .filter(inbox_item::Column::MessageId.eq(active_id.uuid()))
         .one(&db)
         .await?
-        .context("Missing receipt for the active thread")?;
+        .context("Missing inbox item for the active thread")?;
     let reply_id = ReplyId::new();
     message::ActiveModel {
         id: Set(reply_id.uuid()),
@@ -459,11 +459,11 @@ async fn inbox_lists_replies_and_leaves_out_deleted_messages_and_channels() -> R
     }
     .insert(&db)
     .await?;
-    receipt::ActiveModel {
-        bot_id: Set(active_receipt.bot_id),
+    inbox_item::ActiveModel {
+        bot_id: Set(active_inbox_item.bot_id),
         message_id: Set(reply_id.uuid()),
         channel_id: Set(active_channel_id.uuid()),
-        state: Set(receipt::State::New),
+        state: Set(inbox_item::State::New),
         received_at: Set(chrono::Utc::now()),
         ..Default::default()
     }
@@ -625,7 +625,7 @@ async fn inbox_rejects_invalid_queries() -> Result<()> {
 }
 
 #[tokio::test]
-async fn marks_validate_the_entire_batch_before_any_receipt_changes() -> Result<()> {
+async fn marks_validate_the_entire_batch_before_any_inbox_item_changes() -> Result<()> {
     let fixture = Fixture::start().await?;
     let reader = fixture.reader("Reader").await?;
     let channel = fixture.channel("Development").await?;

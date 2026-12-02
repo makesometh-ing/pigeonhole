@@ -1,4 +1,4 @@
-//! Rows and relations for message receipts.
+//! Rows and relations for inbox items.
 
 use sea_orm::entity::prelude::{
     ActiveModelBehavior, DateTimeUtc, DeriveActiveEnum, DeriveEntityModel, DerivePrimaryKey,
@@ -16,7 +16,7 @@ pub enum State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
-#[sea_orm(table_name = "receipts")]
+#[sea_orm(table_name = "inbox_items")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub bot_id: Uuid,

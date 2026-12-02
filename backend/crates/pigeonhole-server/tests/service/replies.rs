@@ -7,7 +7,7 @@ mod pagination;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId, ReplyId, ThreadId};
-use pigeonhole_entity::{channel, connection, message, receipt};
+use pigeonhole_entity::{channel, connection, inbox_item, message};
 use reqwest::{Method, StatusCode};
 use rmcp::model::ClientConfig;
 use rmcp::service::{RoleClient, RunningService};
@@ -95,14 +95,14 @@ async fn assert_recipients(
 ) -> Result<()> {
     let id: ReplyId = string(reply, "id")?.parse()?;
     let channel_id: ChannelId = string(reply, "channel_id")?.parse()?;
-    let rows = receipt::Entity::find()
-        .filter(receipt::Column::MessageId.eq(id.uuid()))
+    let rows = inbox_item::Entity::find()
+        .filter(inbox_item::Column::MessageId.eq(id.uuid()))
         .all(db)
         .await?;
     let mut ids = Vec::with_capacity(rows.len());
     for row in rows {
         assert_eq!(row.channel_id, channel_id.uuid());
-        assert_eq!(row.state, receipt::State::New);
+        assert_eq!(row.state, inbox_item::State::New);
         assert!(row.done_at.is_none());
         ids.push(BotId::from_uuid(row.bot_id));
     }
@@ -138,7 +138,7 @@ async fn assert_inbox_replies(
 }
 
 #[tokio::test]
-async fn nested_replies_update_thread_and_channel_and_create_receipts() -> Result<()> {
+async fn nested_replies_update_thread_and_channel_and_create_inbox_items() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let first = register(&service, &token, "First").await?;
@@ -806,7 +806,7 @@ async fn reply_rechecks_thread_and_channel_after_waiting_for_channel_lock() -> R
 }
 
 #[tokio::test]
-async fn concurrent_replies_and_a_mark_keep_thread_and_receipt_state() -> Result<()> {
+async fn concurrent_replies_and_a_mark_keep_thread_and_inbox_item_state() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;

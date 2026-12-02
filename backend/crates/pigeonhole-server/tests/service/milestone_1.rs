@@ -96,7 +96,7 @@ async fn two_bots_exchange_messages_and_mark_them_done() -> Result<()> {
         assert!(counts.contains(&json!({"channel_id": direct_id, "new": 1})));
 
         let new = list_inbox(client, "new").await?;
-        assert_receipts(&new, expected, "new");
+        assert_inbox_items(&new, expected, "new");
         mark_done(client, &new).await?;
     }
 
@@ -107,7 +107,7 @@ async fn two_bots_exchange_messages_and_mark_them_done() -> Result<()> {
         );
         assert_eq!(list_inbox(client, "new").await?, Vec::<Value>::new());
         let done = list_inbox(client, "done").await?;
-        assert_receipts(&done, expected, "done");
+        assert_inbox_items(&done, expected, "done");
     }
 
     a.cancel().await?;
@@ -123,48 +123,48 @@ fn assert_thread(thread: &Value, author_id: BotId, channel_id: ChannelId, body: 
 }
 
 async fn list_inbox(client: &McpClient, state: &str) -> Result<Vec<Value>> {
-    let mut receipts = Vec::with_capacity(2);
+    let mut inbox_items = Vec::with_capacity(2);
     let mut arguments = json!({"state": state, "limit": 1});
     loop {
         let mut page = tool_post(client, "list_inbox", arguments.clone(), "InboxPage").await?;
         let items = page["data"].as_array_mut().context("Missing inbox items")?;
         let page_size = items.len();
         assert!(page_size <= 1);
-        receipts.append(items);
+        inbox_items.append(items);
         if page["next_cursor"].is_null() {
-            return Ok(receipts);
+            return Ok(inbox_items);
         }
         assert_eq!(page_size, 1);
         assert!(
-            receipts.len() < 2,
-            "Inbox has more than the two expected receipts"
+            inbox_items.len() < 2,
+            "Inbox has more than the two expected inbox items"
         );
         arguments["cursor"] = page["next_cursor"].take();
     }
 }
 
-fn assert_receipts(receipts: &[Value], expected: [(&Value, &Value); 2], state: &str) {
-    assert_eq!(receipts.len(), expected.len());
-    for (receipt, (message, channel)) in receipts.iter().zip(expected) {
-        assert_eq!(&receipt["message"], message);
-        assert_eq!(&receipt["channel"], channel);
-        assert_eq!(receipt["state"], state);
+fn assert_inbox_items(inbox_items: &[Value], expected: [(&Value, &Value); 2], state: &str) {
+    assert_eq!(inbox_items.len(), expected.len());
+    for (inbox_item, (message, channel)) in inbox_items.iter().zip(expected) {
+        assert_eq!(&inbox_item["message"], message);
+        assert_eq!(&inbox_item["channel"], channel);
+        assert_eq!(inbox_item["state"], state);
         if state == "new" {
-            assert_eq!(receipt["done_at"], Value::Null);
+            assert_eq!(inbox_item["done_at"], Value::Null);
         } else {
             assert!(
-                receipt["done_at"].is_string(),
+                inbox_item["done_at"].is_string(),
                 "Expected a done_at timestamp"
             );
         }
     }
 }
 
-async fn mark_done(client: &McpClient, receipts: &[Value]) -> Result<()> {
-    let messages: Vec<_> = receipts
+async fn mark_done(client: &McpClient, inbox_items: &[Value]) -> Result<()> {
+    let messages: Vec<_> = inbox_items
         .iter()
-        .map(|receipt| {
-            let message = &receipt["message"];
+        .map(|inbox_item| {
+            let message = &inbox_item["message"];
             json!({"message_id": message["id"], "revision": message["revision"]})
         })
         .collect();

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
-use pigeonhole_entity::{channel, connection, receipt};
+use pigeonhole_entity::{channel, connection, inbox_item};
 use reqwest::{Method, StatusCode};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
@@ -124,7 +124,7 @@ async fn connection_path_requires_two_bot_ids() -> Result<()> {
 }
 
 #[tokio::test]
-async fn send_dm_reuses_the_direct_channel_and_creates_recipient_receipts() -> Result<()> {
+async fn send_dm_reuses_the_direct_channel_and_adds_messages_to_inboxes() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let first = register(&service, &token, "First bot").await?;
@@ -161,8 +161,8 @@ async fn send_dm_reuses_the_direct_channel_and_creates_recipient_receipts() -> R
     assert_eq!(second_thread["title"], second_body["title"]);
     assert_eq!(second_thread["body"], second_body["body"]);
     assert_eq!(channel::Entity::find().count(&db).await?, 1);
-    assert_receipt(&db, &first_thread, channel_id, second.id).await?;
-    assert_receipt(&db, &second_thread, channel_id, first.id).await?;
+    assert_inbox_item(&db, &first_thread, channel_id, second.id).await?;
+    assert_inbox_item(&db, &second_thread, channel_id, first.id).await?;
 
     let existing = open(&service, &second, first.id, StatusCode::OK).await?;
     assert_channel(&existing, first.id, second.id);
@@ -414,7 +414,7 @@ async fn posting_a_dm_requires_a_connection() -> Result<()> {
     .await?;
     assert_eq!(thread["title"], Value::Null);
     assert_eq!(thread["body"], body["body"]);
-    assert_receipt(&db, &thread, channel_id, second.id).await?;
+    assert_inbox_item(&db, &thread, channel_id, second.id).await?;
 
     let channel_lock = db.begin().await?;
     channel::Entity::find_by_id(channel_id.uuid())
@@ -519,29 +519,29 @@ fn assert_channel(channel: &Value, first: BotId, second: BotId) {
     assert_eq!(channel["following"], true);
 }
 
-async fn assert_receipt(
+async fn assert_inbox_item(
     db: &DatabaseConnection,
     thread: &Value,
     channel_id: ChannelId,
     recipient: BotId,
 ) -> Result<()> {
     let id: ThreadId = string(thread, "id")?.parse()?;
-    let receipts = receipt::Entity::find()
-        .filter(receipt::Column::MessageId.eq(id.uuid()))
+    let inbox_items = inbox_item::Entity::find()
+        .filter(inbox_item::Column::MessageId.eq(id.uuid()))
         .all(db)
         .await?;
-    let [receipt] = receipts.as_slice() else {
-        anyhow::bail!("Expected one receipt for {id}");
+    let [inbox_item] = inbox_items.as_slice() else {
+        anyhow::bail!("Expected one inbox item for {id}");
     };
-    assert_eq!(receipt.bot_id, recipient.uuid());
-    assert_eq!(receipt.channel_id, channel_id.uuid());
-    assert_eq!(receipt.state, receipt::State::New);
-    assert_eq!(receipt.done_at, None);
+    assert_eq!(inbox_item.bot_id, recipient.uuid());
+    assert_eq!(inbox_item.channel_id, channel_id.uuid());
+    assert_eq!(inbox_item.state, inbox_item::State::New);
+    assert_eq!(inbox_item.done_at, None);
     let created_at = string(thread, "created_at")?
         .parse::<chrono::DateTime<chrono::Utc>>()
         .context("Invalid thread timestamp")?;
     assert_eq!(
-        receipt.received_at.timestamp_millis(),
+        inbox_item.received_at.timestamp_millis(),
         created_at.timestamp_millis()
     );
     Ok(())

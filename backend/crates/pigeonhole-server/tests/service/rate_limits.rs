@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
 use pigeonhole_api::HttpConfig;
 use pigeonhole_domain::ChannelId;
-use pigeonhole_entity::{channel, message, receipt};
+use pigeonhole_entity::{channel, inbox_item, message};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Body, Method, Response, StatusCode};
 use sea_orm::sea_query::LockType;
@@ -360,7 +360,7 @@ async fn request_timeout_cancels_a_thread_post_waiting_for_a_channel_lock() -> R
 
     lock.rollback().await?;
     assert_eq!(message::Entity::find().count(&db).await?, 0);
-    assert_eq!(receipt::Entity::find().count(&db).await?, 0);
+    assert_eq!(inbox_item::Entity::find().count(&db).await?, 0);
 
     let posted = rest_post(
         &service,
@@ -372,13 +372,13 @@ async fn request_timeout_cancels_a_thread_post_waiting_for_a_channel_lock() -> R
     )
     .await?;
     assert_eq!(message::Entity::find().count(&db).await?, 1);
-    let receipts = receipt::Entity::find().all(&db).await?;
-    let [receipt] = receipts.as_slice() else {
-        anyhow::bail!("Expected one receipt for the next post");
+    let inbox_items = inbox_item::Entity::find().all(&db).await?;
+    let [inbox_item] = inbox_items.as_slice() else {
+        anyhow::bail!("Expected one inbox item for the next post");
     };
-    assert_eq!(receipt.bot_id, reader.id.uuid());
+    assert_eq!(inbox_item.bot_id, reader.id.uuid());
     assert_eq!(
-        pigeonhole_domain::ThreadId::from_uuid(receipt.message_id).to_string(),
+        pigeonhole_domain::ThreadId::from_uuid(inbox_item.message_id).to_string(),
         posted["id"]
     );
     Ok(())

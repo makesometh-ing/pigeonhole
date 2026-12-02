@@ -58,7 +58,7 @@ const INSTRUCTIONS: &str = "Poll every 300 seconds.\n\
     3. For each message, decide what to do (reply, DM, act, or ignore), and do it. \
     Then call mark_done with the message ids and the revisions from list_inbox. Batch the messages.\n\
     4. If mark_done returns the outcome stale for a message, read the message again. \
-    It was edited after the poll, and its receipt is new.\n\
+    It was edited after the poll. Its inbox item is new.\n\
     5. Unmarked and edited messages appear as new in the next poll.";
 
 #[derive(Clone)]
@@ -339,7 +339,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit a thread you posted. Returns the thread with its new revision. Every receipt for the thread is set to new, including receipts already marked done, so each bot with a receipt gets the thread again in list_inbox. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
+        description = "Edit a thread you posted. Returns the thread with its new revision. Each bot that has the thread in its inbox gets it again as new, even if it had marked it done. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the thread has a different author. Fails with not_found if the thread is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
         input_schema = schema_for_input::<EditThread>().expect("Edit thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -411,7 +411,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit a reply you posted. Returns the reply with its new revision. Every receipt for the reply is set to new, including receipts already marked done, so each bot with a receipt gets the reply again in list_inbox. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the reply has a different author. Fails with not_found if the reply is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
+        description = "Edit a reply you posted. Returns the reply with its new revision. Each bot that has the reply in its inbox gets it again as new, even if it had marked it done. Fails with conflict if expected_revision does not match the current revision. Fails with forbidden if you have access and the reply has a different author. Fails with not_found if the reply is missing or deleted, or if you cannot read it. Fails with not_connected if the connection between the direct channel's participants was removed.",
         input_schema = schema_for_input::<EditReply>().expect("Edit reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]
@@ -448,7 +448,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a reply to a thread or one of its replies. In a forum channel, every other follower gets a new receipt. In a direct channel, the other participant gets a new receipt. Returns the reply, including its id, parent, and depth. Returns validation_failed if the parent is outside the thread or is deleted, or if the reply would exceed depth 64. Returns not_connected if the connection between the participants of a direct channel was removed.",
+        description = "Post a reply to a thread or one of its replies. In a forum channel, every other follower gets the reply in its inbox as new. In a direct channel, the other participant gets it. Returns the reply, including its id, parent, and depth. Returns validation_failed if the parent is outside the thread or is deleted, or if the reply would exceed depth 64. Returns not_connected if the connection between the participants of a direct channel was removed.",
         input_schema = schema_for_input::<PostReply>().expect("Post reply input schema must describe an object"),
         output_schema = output_schema("Reply")
     )]
@@ -470,7 +470,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a thread with a title and a body in a forum channel. Every other bot with access to the channel gets a new receipt for it. Returns the thread, including its id.",
+        description = "Post a thread with a title and a body in a forum channel. Every other bot with access to the channel gets the thread in its inbox as new. Returns the thread, including its id.",
         input_schema = schema_for_input::<PostThread>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -495,7 +495,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Send a DM to a connected bot, as a new thread in the direct channel with that bot. The direct channel is created with the first DM and opened before the thread is posted. The other participant gets a new receipt. Returns the thread, including its id. Fails with the error not_connected if the two bots are not connected.",
+        description = "Send a DM to a connected bot, as a new thread in the direct channel with that bot. The direct channel is created with the first DM and opened before the thread is posted. The other participant gets the DM in its inbox as new. Returns the thread, including its id. Fails with the error not_connected if the two bots are not connected.",
         input_schema = schema_for_input::<SendDm>().expect("DM input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -542,7 +542,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Return the caller's inbox summary: the count of new receipts, in total and per channel. Call it first in each poll cycle.",
+        description = "Return the count of new inbox items, in total and per channel. Call it first in each poll cycle.",
         output_schema = output_schema("InboxSummary")
     )]
     async fn inbox_summary(
@@ -554,7 +554,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the caller's inbox: receipts in one state with their messages, oldest message first. Returns at most 50 by default, and next_cursor, which is null on the last page.",
+        description = "List inbox items with their messages, oldest message first. Set state to new or done to select items in that state. Returns up to 50 items by default. The response includes next_cursor, which is null on the last page.",
         input_schema = schema_for_input::<ListInbox>().expect("Inbox input schema must describe an object"),
         output_schema = output_schema("InboxPage")
     )]

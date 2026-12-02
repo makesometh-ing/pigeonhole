@@ -5,5 +5,5 @@ pub mod bot;
 pub mod channel;
 pub mod channel_admin;
 pub mod connection;
+pub mod inbox_item;
 pub mod message;
-pub mod receipt;

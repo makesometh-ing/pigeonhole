@@ -11,7 +11,7 @@ use crate::page::Page;
     reason = "The tool schema describes the arguments. The REST API validates the query."
 )]
 pub(crate) struct ListInbox {
-    /// Receipt state to list: new or done. Defaults to new.
+    /// List inbox items in this state. Use new or done. The default is new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<State>,
     #[serde(flatten)]
@@ -20,7 +20,7 @@ pub(crate) struct ListInbox {
 
 #[derive(JsonSchema)]
 #[serde(rename_all = "snake_case")]
-#[expect(dead_code, reason = "The tool schema describes the receipt states.")]
+#[expect(dead_code, reason = "The tool schema describes the inbox item states.")]
 enum State {
     New,
     Done,

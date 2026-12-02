@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId};
-use pigeonhole_entity::{bot, channel, channel_admin, message, receipt};
+use pigeonhole_entity::{bot, channel, channel_admin, inbox_item, message};
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
@@ -107,8 +107,8 @@ pub(crate) async fn delete(
         .exec(&transaction)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    receipt::Entity::delete_many()
-        .filter(receipt::Column::ChannelId.eq(id.uuid()))
+    inbox_item::Entity::delete_many()
+        .filter(inbox_item::Column::ChannelId.eq(id.uuid()))
         .exec(&transaction)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
@@ -217,9 +217,9 @@ pub(crate) async fn remove_admin(
         .map_err(|error| ApiError::internal(&request_id, error))?
         .is_none()
     {
-        receipt::Entity::delete_many()
-            .filter(receipt::Column::ChannelId.eq(id.uuid()))
-            .filter(receipt::Column::BotId.eq(bot_id.uuid()))
+        inbox_item::Entity::delete_many()
+            .filter(inbox_item::Column::ChannelId.eq(id.uuid()))
+            .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
             .exec(&transaction)
             .await
             .map_err(|error| ApiError::internal(&request_id, error))?;

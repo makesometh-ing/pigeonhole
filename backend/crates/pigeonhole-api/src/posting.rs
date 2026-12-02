@@ -1,7 +1,7 @@
 //! Channel locks and writes shared by thread and reply posting.
 
 use pigeonhole_domain::{BotId, ChannelId};
-use pigeonhole_entity::{bot, channel, message, receipt};
+use pigeonhole_entity::{bot, channel, inbox_item, message};
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
@@ -27,12 +27,12 @@ pub(crate) async fn lock_channel(
     Ok(channel)
 }
 
-/// Writes the receipts and sets the channel's last message time.
+/// Writes the inbox items and sets the channel's last message time.
 pub(crate) async fn record(
     transaction: &DatabaseTransaction,
     message: &message::Model,
 ) -> Result<(), DbErr> {
-    insert_receipts(transaction, message).await?;
+    insert_inbox_items(transaction, message).await?;
     channel::Entity::update_many()
         .col_expr(
             channel::Column::LastMessageAt,
@@ -44,7 +44,7 @@ pub(crate) async fn record(
     Ok(())
 }
 
-async fn insert_receipts(
+async fn insert_inbox_items(
     transaction: &DatabaseTransaction,
     message: &message::Model,
 ) -> Result<(), DbErr> {
@@ -53,23 +53,23 @@ async fn insert_receipts(
         .column((bot::Entity, bot::Column::Id))
         .expr(Expr::val(message.id))
         .expr(Expr::val(message.channel_id))
-        .expr(Expr::val(receipt::State::New.to_value()))
+        .expr(Expr::val(inbox_item::State::New.to_value()))
         .expr(Expr::val(message.created_at));
     if let Some(author_id) = message.author_id {
         recipients.and_where(bot::Column::Id.ne(author_id));
     }
     let mut insert = Query::insert();
     insert
-        .into_table(receipt::Entity)
+        .into_table(inbox_item::Entity)
         .columns([
-            receipt::Column::BotId,
-            receipt::Column::MessageId,
-            receipt::Column::ChannelId,
-            receipt::Column::State,
-            receipt::Column::ReceivedAt,
+            inbox_item::Column::BotId,
+            inbox_item::Column::MessageId,
+            inbox_item::Column::ChannelId,
+            inbox_item::Column::State,
+            inbox_item::Column::ReceivedAt,
         ])
         .select_from(recipients)
-        .expect("The receipt insert and select have the same number of columns");
+        .expect("The inbox item insert and select have the same number of columns");
     transaction.execute(&insert).await?;
     Ok(())
 }

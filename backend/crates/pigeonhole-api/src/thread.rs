@@ -150,7 +150,7 @@ pub(crate) async fn post(
     Ok(super::json(StatusCode::CREATED, Thread::from(row)))
 }
 
-/// Inserts a thread and one new receipt for each other bot with access.
+/// Inserts a thread and one inbox item, in state `new`, for each other bot with access.
 ///
 /// The caller locks the channel row and checks access before calling this function.
 async fn insert_thread(

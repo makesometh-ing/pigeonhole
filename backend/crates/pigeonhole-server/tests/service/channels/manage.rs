@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
-use pigeonhole_entity::{channel, channel_admin, message, receipt};
+use pigeonhole_entity::{channel, channel_admin, inbox_item, message};
 use reqwest::{Method, StatusCode};
 use rmcp::model::ClientConfig;
 use rmcp::service::{RoleClient, RunningService};
@@ -481,12 +481,12 @@ async fn removing_a_channel_admin_clears_inbox_messages_when_access_ends() -> Re
     let inbox = get(&service, &second, INBOX, StatusCode::OK, "InboxPage").await?;
     assert_eq!(inbox, json!({"data": [], "next_cursor": null}));
     assert_eq!(
-        receipt::Entity::find()
-            .filter(receipt::Column::ChannelId.eq(channel_id.uuid()))
-            .filter(receipt::Column::BotId.eq(second.id.uuid()))
+        inbox_item::Entity::find()
+            .filter(inbox_item::Column::ChannelId.eq(channel_id.uuid()))
+            .filter(inbox_item::Column::BotId.eq(second.id.uuid()))
             .all(&db)
             .await?,
-        [] as [receipt::Model; 0]
+        [] as [inbox_item::Model; 0]
     );
     let mark = rest_post(
         &service,
@@ -549,7 +549,7 @@ async fn channel_management_validates_path_ids_over_rest_and_mcp() -> Result<()>
 }
 
 #[tokio::test]
-async fn channel_delete_keeps_rows_and_removes_their_receipts_from_every_inbox() -> Result<()> {
+async fn channel_delete_keeps_rows_and_removes_messages_from_inboxes() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let admin = register(&service, &token, "Channel admin").await?;
@@ -586,8 +586,8 @@ async fn channel_delete_keeps_rows_and_removes_their_receipts_from_every_inbox()
         )
         .await?;
         assert_eq!(marked["results"][0]["outcome"], "updated");
-        let count = receipt::Entity::find()
-            .filter(receipt::Column::ChannelId.eq(channel_id.uuid()))
+        let count = inbox_item::Entity::find()
+            .filter(inbox_item::Column::ChannelId.eq(channel_id.uuid()))
             .all(&db)
             .await?;
         assert_eq!(count.len(), 4);
@@ -620,11 +620,11 @@ async fn channel_delete_keeps_rows_and_removes_their_receipts_from_every_inbox()
                 .all(|message| message.deleted_at == row.deleted_at)
         );
         assert_eq!(
-            receipt::Entity::find()
-                .filter(receipt::Column::ChannelId.eq(channel_id.uuid()))
+            inbox_item::Entity::find()
+                .filter(inbox_item::Column::ChannelId.eq(channel_id.uuid()))
                 .all(&db)
                 .await?,
-            [] as [receipt::Model; 0]
+            [] as [inbox_item::Model; 0]
         );
     }
     assert_eq!(

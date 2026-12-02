@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};
-use pigeonhole_entity::{channel, message, receipt};
+use pigeonhole_entity::{channel, inbox_item, message};
 use reqwest::{Method, StatusCode};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
@@ -77,7 +77,7 @@ async fn mark(
 }
 
 #[tokio::test]
-async fn edits_reset_all_receipts_and_marks_apply_to_the_polled_revision() -> Result<()> {
+async fn edits_reset_all_inbox_items_and_marks_apply_to_the_polled_revision() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -118,8 +118,8 @@ async fn edits_reset_all_receipts_and_marks_apply_to_the_polled_revision() -> Re
         "InboxPage",
     )
     .await?;
-    for receipt in done["data"].as_array().context("Missing inbox data")? {
-        assert!(receipt["done_at"].is_string());
+    for inbox_item in done["data"].as_array().context("Missing inbox data")? {
+        assert!(inbox_item["done_at"].is_string());
     }
 
     let request = json!({"title": "Revised title", "expected_revision": 1});
@@ -162,7 +162,7 @@ async fn edits_reset_all_receipts_and_marks_apply_to_the_polled_revision() -> Re
     )
     .await?;
     for reader in [&done_reader, &new_reader] {
-        assert_reset_receipts(&service, reader, [&edited_thread, &edited_reply]).await?;
+        assert_reset_inbox_items(&service, reader, [&edited_thread, &edited_reply]).await?;
     }
     mark(
         &service,
@@ -175,20 +175,20 @@ async fn edits_reset_all_receipts_and_marks_apply_to_the_polled_revision() -> Re
     Ok(())
 }
 
-async fn assert_reset_receipts(
+async fn assert_reset_inbox_items(
     service: &TestService,
     reader: &RegisteredBot,
     edited: [&Value; 2],
 ) -> Result<()> {
     let inbox = get(service, reader, INBOX, StatusCode::OK, "InboxPage").await?;
-    let receipts = inbox["data"].as_array().context("Missing inbox data")?;
-    assert_eq!(receipts.len(), edited.len());
-    for (receipt, message) in receipts.iter().zip(edited) {
-        assert_eq!(&receipt["message"], message);
-        assert_eq!(receipt["state"], "new");
-        assert_eq!(receipt["done_at"], Value::Null);
+    let inbox_items = inbox["data"].as_array().context("Missing inbox data")?;
+    assert_eq!(inbox_items.len(), edited.len());
+    for (inbox_item, message) in inbox_items.iter().zip(edited) {
+        assert_eq!(&inbox_item["message"], message);
+        assert_eq!(inbox_item["state"], "new");
+        assert_eq!(inbox_item["done_at"], Value::Null);
         assert!(message["edited_at"].is_string());
-        assert_eq!(receipt["received_at"], message["edited_at"]);
+        assert_eq!(inbox_item["received_at"], message["edited_at"]);
     }
     assert_eq!(
         inbox_ids(service, reader, "done").await?,
@@ -388,8 +388,8 @@ async fn forum_channel_admin_cannot_edit_or_delete_another_bots_messages() -> Re
 }
 
 #[tokio::test]
-async fn disconnected_dms_allow_deletes_and_reject_edits_without_resetting_receipts() -> Result<()>
-{
+async fn disconnected_dms_allow_deletes_and_reject_edits_without_resetting_inbox_items()
+-> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -579,7 +579,7 @@ async fn delete_with_tool(mcp: &McpClient, name: &'static str, arguments: Value)
 }
 
 #[tokio::test]
-async fn deleted_replies_lose_receipts_and_keep_their_children() -> Result<()> {
+async fn deleted_replies_leave_inboxes_and_keep_their_children() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -673,7 +673,7 @@ async fn deleted_replies_lose_receipts_and_keep_their_children() -> Result<()> {
 }
 
 #[tokio::test]
-async fn deleted_threads_lose_their_replies_and_receipts() -> Result<()> {
+async fn deleting_a_thread_removes_it_and_its_replies_from_inboxes() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -740,7 +740,7 @@ async fn deleted_threads_lose_their_replies_and_receipts() -> Result<()> {
         json!({"new": 0, "by_channel": []})
     );
     let db = service.database.connect().await?;
-    assert_eq!(receipt::Entity::find().all(&db).await?, []);
+    assert_eq!(inbox_item::Entity::find().all(&db).await?, []);
     let child = message::Entity::find_by_id(child_id.parse::<ReplyId>()?.uuid())
         .one(&db)
         .await?
@@ -775,7 +775,7 @@ async fn assert_deleted_message_cannot_be_edited(
 }
 
 #[tokio::test]
-async fn edit_waits_for_a_mark_before_resetting_the_receipt() -> Result<()> {
+async fn edit_waits_for_a_mark_before_resetting_the_inbox_item() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -802,7 +802,7 @@ async fn edit_waits_for_a_mark_before_resetting_the_receipt() -> Result<()> {
 }
 
 #[tokio::test]
-async fn reply_delete_waits_for_a_mark_before_removing_the_receipt() -> Result<()> {
+async fn reply_delete_waits_for_a_mark_before_removing_the_inbox_item() -> Result<()> {
     let service = TestService::start().await?;
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
@@ -837,10 +837,10 @@ async fn reply_delete_waits_for_a_mark_before_removing_the_receipt() -> Result<(
     )?;
     let after = get(&service, &reader, &thread_path, StatusCode::OK, "Thread").await?;
     assert_eq!(after["reply_count"], 0);
-    let receipt = receipt::Entity::find_by_id((reader.id.uuid(), id.uuid()))
+    let inbox_item = inbox_item::Entity::find_by_id((reader.id.uuid(), id.uuid()))
         .one(&db)
         .await?;
-    assert_eq!(receipt, None);
+    assert_eq!(inbox_item, None);
     assert_eq!(inbox_ids(&service, &reader, "new").await?, [thread_id]);
     Ok(())
 }
@@ -872,10 +872,10 @@ async fn commit_blocked_mark(
 ) -> Result<()> {
     let blocker = backend_pid(&mark).await?;
     wait_for_blocked_request(db, blocker).await?;
-    receipt::ActiveModel {
+    inbox_item::ActiveModel {
         bot_id: Set(bot_id.uuid()),
         message_id: Set(id.uuid()),
-        state: Set(receipt::State::Done),
+        state: Set(inbox_item::State::Done),
         done_at: Set(Some(Utc::now())),
         ..Default::default()
     }

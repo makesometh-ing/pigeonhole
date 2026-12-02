@@ -135,7 +135,7 @@
       "oneOf": [ { "$ref": "#/$defs/Thread" }, { "$ref": "#/$defs/Reply" } ]
     },
 
-    "ReceiptState": { "enum": ["new", "done"] },
+    "InboxItemState": { "enum": ["new", "done"] },
 
     "InboxItem": {
       "type": "object",
@@ -152,7 +152,7 @@
           },
           "additionalProperties": false
         },
-        "state": { "$ref": "#/$defs/ReceiptState" },
+        "state": { "$ref": "#/$defs/InboxItemState" },
         "received_at": { "$ref": "#/$defs/Timestamp" },
         "done_at": { "anyOf": [ { "$ref": "#/$defs/Timestamp" }, { "type": "null" } ] }
       },
@@ -286,7 +286,7 @@
             "properties": {
               "message_id": { "$ref": "#/$defs/MessageId" },
               "outcome": { "enum": ["updated", "unchanged", "stale", "not_found"] },
-              "state": { "anyOf": [ { "$ref": "#/$defs/ReceiptState" }, { "type": "null" } ], "description": "null when not_found" }
+              "state": { "anyOf": [ { "$ref": "#/$defs/InboxItemState" }, { "type": "null" } ], "description": "null when not_found" }
             },
             "additionalProperties": false
           }

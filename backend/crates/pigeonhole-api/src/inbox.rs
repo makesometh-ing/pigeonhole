@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::ChannelId;
-use pigeonhole_entity::{channel, message, receipt};
+use pigeonhole_entity::{channel, inbox_item, message};
 use sea_orm::{
     ColumnTrait, DbErr, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
     QuerySelect, RelationTrait,
@@ -33,10 +33,10 @@ pub(crate) struct InboxQuery {
 }
 
 impl InboxQuery {
-    fn state(&self) -> Result<receipt::State, ApiError> {
+    fn state(&self) -> Result<inbox_item::State, ApiError> {
         match self.state.as_deref() {
-            None | Some("new") => Ok(receipt::State::New),
-            Some("done") => Ok(receipt::State::Done),
+            None | Some("new") => Ok(inbox_item::State::New),
+            Some("done") => Ok(inbox_item::State::Done),
             Some(_) => Err(ApiError::invalid_field("state", "Must be new or done.")),
         }
     }
@@ -65,18 +65,18 @@ pub(crate) async fn summary(
     Extension(caller): Extension<Bot>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Response, ApiError> {
-    let rows = receipt::Entity::find()
+    let rows = inbox_item::Entity::find()
         .inner_join(message::Entity)
         .join(JoinType::InnerJoin, message::Relation::Channel.def())
-        .filter(receipt::Column::BotId.eq(caller.id.uuid()))
-        .filter(receipt::Column::State.eq(receipt::State::New))
+        .filter(inbox_item::Column::BotId.eq(caller.id.uuid()))
+        .filter(inbox_item::Column::State.eq(inbox_item::State::New))
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
         .select_only()
-        .column(receipt::Column::ChannelId)
-        .column_as(receipt::Column::MessageId.count(), "new_count")
-        .group_by(receipt::Column::ChannelId)
-        .order_by_asc(receipt::Column::ChannelId)
+        .column(inbox_item::Column::ChannelId)
+        .column_as(inbox_item::Column::MessageId.count(), "new_count")
+        .group_by(inbox_item::Column::ChannelId)
+        .order_by_asc(inbox_item::Column::ChannelId)
         .into_model::<ChannelCountRow>()
         .all(&state.db)
         .await
@@ -99,7 +99,7 @@ pub(crate) async fn summary(
 struct InboxItem {
     message: InboxMessage,
     channel: InboxChannel,
-    state: receipt::State,
+    state: inbox_item::State,
     #[serde(serialize_with = "timestamp")]
     received_at: DateTime<Utc>,
     #[serde(serialize_with = "optional_timestamp")]
@@ -138,24 +138,24 @@ pub(crate) async fn list(
     ApiQuery(query): ApiQuery<InboxQuery>,
 ) -> Result<Response, ApiError> {
     let page_request = query.page.parse()?;
-    let mut cursor = receipt::Entity::find()
+    let mut cursor = inbox_item::Entity::find()
         .find_also_related(message::Entity)
         .and_also_related(channel::Entity)
-        .filter(receipt::Column::BotId.eq(caller.id.uuid()))
-        .filter(receipt::Column::State.eq(query.state()?))
+        .filter(inbox_item::Column::BotId.eq(caller.id.uuid()))
+        .filter(inbox_item::Column::State.eq(query.state()?))
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
-        .cursor_by(receipt::Column::MessageId);
+        .cursor_by(inbox_item::Column::MessageId);
     let page = page_request
-        .fetch(&mut cursor, &state.db, &request_id, |(receipt, _, _)| {
-            receipt.message_id
+        .fetch(&mut cursor, &state.db, &request_id, |(inbox_item, _, _)| {
+            inbox_item.message_id
         })
         .await?;
     let page = page
-        .try_map(|(receipt, message, channel)| {
+        .try_map(|(inbox_item, message, channel)| {
             let (Some(message), Some(channel)) = (message, channel) else {
                 return Err(DbErr::Custom(
-                    "Receipt is missing its message or channel.".to_owned(),
+                    "Inbox item is missing its message or channel.".to_owned(),
                 ));
             };
             Ok(InboxItem {
@@ -165,9 +165,9 @@ pub(crate) async fn list(
                     kind: channel.kind,
                     title: channel.title,
                 },
-                state: receipt.state,
-                received_at: receipt.received_at,
-                done_at: receipt.done_at,
+                state: inbox_item.state,
+                received_at: inbox_item.received_at,
+                done_at: inbox_item.done_at,
             })
         })
         .map_err(|error| ApiError::internal(&request_id, error))?;

@@ -1,4 +1,4 @@
-//! Marks for the caller's receipts at the revisions the caller saw.
+//! Marks for the caller's inbox items at the revisions the caller saw.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::Utc;
 use pigeonhole_domain::{BotId, MessageId};
-use pigeonhole_entity::{channel, message, receipt};
+use pigeonhole_entity::{channel, inbox_item, message};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
@@ -56,7 +56,7 @@ struct MarkResponse {
 struct MarkResult {
     message_id: MessageId,
     outcome: Outcome,
-    state: Option<receipt::State>,
+    state: Option<inbox_item::State>,
 }
 
 #[derive(Serialize)]
@@ -125,16 +125,16 @@ pub(crate) async fn mark(
         return Err(ApiError::validation(errors));
     }
 
-    let mut updated = update_receipts(caller.id, &request.messages, &messages, &transaction)
+    let mut updated = update_inbox_items(caller.id, &request.messages, &messages, &transaction)
         .await
         .map_err(internal)?;
-    let mut states = receipt_states(caller.id, &messages, &updated, &transaction)
+    let mut states = inbox_item_states(caller.id, &messages, &updated, &transaction)
         .await
         .map_err(internal)?;
     transaction.commit().await.map_err(internal)?;
 
-    // Each updated receipt was new before its first mark at the current revision.
-    states.extend(updated.iter().map(|&id| (id, receipt::State::New)));
+    // Each updated inbox item was new before its first mark at the current revision.
+    states.extend(updated.iter().map(|&id| (id, inbox_item::State::New)));
     let results = request
         .messages
         .iter()
@@ -148,18 +148,20 @@ async fn lock_messages(
     marks: &[Mark],
     transaction: &DatabaseTransaction,
 ) -> Result<HashMap<Uuid, MarkMessage>, DbErr> {
-    let receipts = receipt::Entity::find()
-        .filter(receipt::Column::BotId.eq(bot_id.uuid()))
-        .filter(receipt::Column::MessageId.is_in(marks.iter().map(|mark| mark.message_id.uuid())))
+    let inbox_items = inbox_item::Entity::find()
+        .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
+        .filter(
+            inbox_item::Column::MessageId.is_in(marks.iter().map(|mark| mark.message_id.uuid())),
+        )
         .select_only();
-    // Lock channels before messages. Deleting a channel or removing a bot's access deletes its receipts.
+    // Lock channels before messages. A channel's messages are removed from a bot's inbox when the channel is deleted or the bot loses access.
     let channels = channel::Entity::find()
         .filter(channel::Column::DeletedAt.is_null())
         .filter(
             channel::Column::Id.in_subquery(
-                receipts
+                inbox_items
                     .clone()
-                    .column(receipt::Column::ChannelId)
+                    .column(inbox_item::Column::ChannelId)
                     .into_query(),
             ),
         )
@@ -174,8 +176,11 @@ async fn lock_messages(
         .filter(message::Column::DeletedAt.is_null())
         .filter(message::Column::ChannelId.is_in(channels))
         .filter(
-            message::Column::Id
-                .in_subquery(receipts.column(receipt::Column::MessageId).into_query()),
+            message::Column::Id.in_subquery(
+                inbox_items
+                    .column(inbox_item::Column::MessageId)
+                    .into_query(),
+            ),
         )
         .select_only()
         .columns([
@@ -201,7 +206,7 @@ fn find_message(messages: &HashMap<Uuid, MarkMessage>, id: MessageId) -> Option<
         .filter(|message| message.kind == kind)
 }
 
-async fn update_receipts(
+async fn update_inbox_items(
     bot_id: BotId,
     marks: &[Mark],
     messages: &HashMap<Uuid, MarkMessage>,
@@ -219,25 +224,25 @@ async fn update_receipts(
     }
     let (ids, revisions): (Vec<_>, Vec<_>) = current.into_iter().unzip();
 
-    // Lock receipts to update in message id order.
-    // Concurrent batches then lock shared receipts in the same order and can't deadlock.
+    // Lock inbox items to update in message id order.
+    // Concurrent batches then lock shared inbox items in the same order and can't deadlock.
     transaction
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "WITH requested AS (
                  SELECT * FROM unnest($2::uuid[], $3::integer[]) AS marks(message_id, revision)
              ), locked AS MATERIALIZED (
-                 SELECT r.message_id FROM receipts r
-                 JOIN requested ON r.message_id = requested.message_id
-                 WHERE r.bot_id = $1 AND r.state = 'new'
-                 ORDER BY r.message_id FOR NO KEY UPDATE OF r
+                 SELECT item.message_id FROM inbox_items item
+                 JOIN requested ON item.message_id = requested.message_id
+                 WHERE item.bot_id = $1 AND item.state = 'new'
+                 ORDER BY item.message_id FOR NO KEY UPDATE OF item
              )
-             UPDATE receipts r SET state = 'done', done_at = $4
+             UPDATE inbox_items item SET state = 'done', done_at = $4
              FROM messages m, requested, locked
-             WHERE r.bot_id = $1 AND r.message_id = locked.message_id AND r.state = 'new'
-               AND m.id = r.message_id AND m.id = requested.message_id
+             WHERE item.bot_id = $1 AND item.message_id = locked.message_id AND item.state = 'new'
+               AND m.id = item.message_id AND m.id = requested.message_id
                AND m.revision = requested.revision
-             RETURNING r.message_id",
+             RETURNING item.message_id",
             [
                 bot_id.uuid().into(),
                 ids.into(),
@@ -251,12 +256,12 @@ async fn update_receipts(
         .collect()
 }
 
-async fn receipt_states(
+async fn inbox_item_states(
     bot_id: BotId,
     messages: &HashMap<Uuid, MarkMessage>,
     updated: &HashSet<Uuid>,
     transaction: &DatabaseTransaction,
-) -> Result<HashMap<Uuid, receipt::State>, DbErr> {
+) -> Result<HashMap<Uuid, inbox_item::State>, DbErr> {
     let ids: Vec<_> = messages
         .keys()
         .copied()
@@ -265,12 +270,12 @@ async fn receipt_states(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let states = receipt::Entity::find()
-        .filter(receipt::Column::BotId.eq(bot_id.uuid()))
-        .filter(receipt::Column::MessageId.is_in(ids))
+    let states = inbox_item::Entity::find()
+        .filter(inbox_item::Column::BotId.eq(bot_id.uuid()))
+        .filter(inbox_item::Column::MessageId.is_in(ids))
         .select_only()
-        .columns([receipt::Column::MessageId, receipt::Column::State])
-        .into_tuple::<(Uuid, receipt::State)>()
+        .columns([inbox_item::Column::MessageId, inbox_item::Column::State])
+        .into_tuple::<(Uuid, inbox_item::State)>()
         .all(transaction)
         .await?;
     Ok(states.into_iter().collect())
@@ -280,7 +285,7 @@ fn mark_result(
     mark: &Mark,
     messages: &HashMap<Uuid, MarkMessage>,
     updated: &mut HashSet<Uuid>,
-    states: &mut HashMap<Uuid, receipt::State>,
+    states: &mut HashMap<Uuid, inbox_item::State>,
 ) -> MarkResult {
     let (outcome, state) = match find_message(messages, mark.message_id)
         .and_then(|message| states.get_mut(&message.id).map(|state| (message, state)))
@@ -290,7 +295,7 @@ fn mark_result(
             let outcome = if mark.revision < i64::from(message.revision) {
                 Outcome::Stale
             } else if updated.remove(&message.id) {
-                *state = receipt::State::Done;
+                *state = inbox_item::State::Done;
                 Outcome::Updated
             } else {
                 Outcome::Unchanged

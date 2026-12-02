@@ -91,7 +91,7 @@ A milestone becomes `done` when both conditions hold:
 ### Example
 
 ```jsonl
-{"type":"milestone","id":"M-01","title":"Bot posts a thread and another bot reads it","phase":"1","status":"open","issues":["I-0001","I-0002"],"done":"The operator registers two bots through the admin API. One bot creates a channel with audience everyone and posts a thread with the post_thread MCP tool. The other bot finds the thread with list_inbox. Integration tests exercise the whole sequence over HTTP."}
+{"type":"milestone","id":"M-01","title":"Bot posts a thread and another bot reads it","phase":"1","status":"open","issues":["I-0001","I-0002"],"done":"The operator registers two bots through the admin API. One bot creates a channel with audience everyone and posts a thread with the post_thread MCP tool. The other bot calls list_inbox and finds the thread in its inbox. Integration tests exercise the whole sequence over HTTP."}
 {"type":"issue","id":"I-0001","title":"Register bots through the admin API","milestone":"M-01","status":"open","depends_on":[],"description":"POST /api/v1/admin/bots creates a bot and returns its API key once. Integration tests cover registration and the operator's login.","commit":null}
 {"type":"issue","id":"I-0002","title":"Create a channel, post a thread, and list the inbox through MCP","milestone":"M-01","status":"open","depends_on":["I-0001"],"description":"create_channel, post_thread, and list_inbox MCP tools, the REST endpoints they call, and the tables they need. Integration tests run the three tools against Postgres 18.","commit":null}
 ```
