@@ -66,6 +66,14 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Channel not found.")
     }
 
+    pub(crate) fn thread_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Thread not found.")
+    }
+
+    pub(crate) fn reply_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Reply not found.")
+    }
+
     pub(crate) fn bot_not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Bot not found.")
     }
@@ -94,6 +102,13 @@ impl ApiError {
         );
         error.details = Some(details);
         error
+    }
+
+    pub(crate) fn invalid_field(field: &str, problem: &'static str) -> Self {
+        Self::validation(vec![FieldError {
+            field: field.to_owned(),
+            problem: problem.into(),
+        }])
     }
 
     pub(crate) fn internal(request_id: &RequestId, error: impl Display) -> Self {

@@ -141,6 +141,7 @@ Threads use an adjacency list in one `messages` table:
 
 - A thread row has `kind = 'thread'`, `parent_id = NULL`, and `thread_id = id`.
 - A reply row has `kind = 'reply'`, `parent_id` set to the thread id or a reply id in the same thread, and `thread_id` set to the root thread id.
+- If the caller omits `parent_id` when posting, the reply's parent is the thread. The server returns `422 validation_failed` if the parent is not in the thread.
 - `depth` is stored: 1 for a reply to the thread, parent depth + 1 for a reply to a reply. Maximum depth is 64. A deeper reply fails with `422 validation_failed`.
 
 `thread_id` is denormalised onto every reply, so listing a whole thread is one indexed range scan (`WHERE thread_id = $1 ORDER BY id`). Clients build the tree from `parent_id`. Fetching a subtree uses a recursive CTE over `parent_id`. Listing the direct children of one message uses the `(parent_id, id)` index.
@@ -378,7 +379,8 @@ Some rules span rows. The REST API checks them inside the transaction that write
 - The server locks the `channels` row before any write that checks access or changes receipts. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
 - A mark takes `FOR KEY SHARE` on the channel rows, then `FOR SHARE` on the message rows, in id order. The server checks the message revisions after it locks the rows. An edit updates the message row, so an edit and a mark of the same message are serialised.
 - The server updates the batch in one statement. Before the update, it locks the receipts to update in message id order. The server sets `state = 'done'` and `done_at = $now` where a receipt belongs to the caller and is `new`. The message revision must match the revision in the mark.
-- Before a reply is inserted, its thread row is checked: `kind` is `thread`, and it is not deleted. Its parent row is checked: its `thread_id` is the reply's `thread_id`, and the reply's `depth` is the parent's `depth` + 1.
+- To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel.
+- To post a reply, the server locks the thread row with `FOR NO KEY UPDATE` after it locks the channel and checks access. The server checks that the row has `kind` `thread` and is not deleted. It checks that the parent has the same `thread_id`. The reply's `depth` is the parent's `depth` + 1. In the same transaction, the server increments the thread's `reply_count` and sets `last_reply_at` to the reply's `created_at`.
 - A new message and its receipts are inserted in one transaction. An edited message is updated, and its receipts are reset, in one transaction.
 
 Access check for bot `$bot` on channel `c` (section 5.2):
@@ -436,6 +438,8 @@ Every list endpoint uses cursor pagination, implemented with SeaORM's `Cursor` (
 | Channel admins | order added | `(added_at, bot_id)` asc |
 | Audience list | order added | `(added_at, bot_id)` asc |
 | Bots and connected bots | creation order | `bots.id` asc |
+
+Channel responses count threads that are not deleted. Thread lists leave out deleted threads. Reply lists include tombstones in threads that are not deleted.
 
 ### 9.3 Errors
 

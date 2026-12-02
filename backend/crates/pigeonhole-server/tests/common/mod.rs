@@ -13,7 +13,9 @@ use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use serde_json::{Value, json};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
@@ -297,4 +299,26 @@ pub(crate) async fn tool_schemas(
         jsonschema::draft202012::new(&json!(schema)).map_err(|error| anyhow::anyhow!("{error}"))
     };
     Ok((validator(&tool.input_schema)?, validator(output)?))
+}
+
+pub(crate) async fn wait_for_blocked_request(db: &DatabaseConnection, blocker: i32) -> Result<()> {
+    let statement = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked",
+        [blocker.into()],
+    );
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let row = db
+                .query_one_raw(statement.clone())
+                .await?
+                .context("Missing lock state")?;
+            if row.try_get::<bool>("", "blocked")? {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .context("Request did not wait for the row lock")?
 }

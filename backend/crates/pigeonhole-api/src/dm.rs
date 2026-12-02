@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::bot::Bot;
-use crate::channel::with_thread_count;
+use crate::channel::get_for_caller;
 use crate::connection;
 use crate::{body::ApiJson, error::ApiError};
 
@@ -41,12 +41,13 @@ pub(crate) async fn open(
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let pair = connection::ordered_pair(caller.id, request.bot_id);
     connection::require(&transaction, &request_id, pair).await?;
-    let (status, row) = open_channel(&transaction, pair)
+    let (status, id) = open_channel(&transaction, pair)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = with_thread_count(&transaction, row, false)
+    let channel = get_for_caller(&transaction, id, caller.id)
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::channel_not_found)?;
     transaction
         .commit()
         .await
@@ -57,7 +58,7 @@ pub(crate) async fn open(
 async fn open_channel(
     transaction: &DatabaseTransaction,
     [low, high]: [BotId; 2],
-) -> Result<(StatusCode, channel::Model), DbErr> {
+) -> Result<(StatusCode, ChannelId), DbErr> {
     let id = ChannelId::from_uuid(Uuid::now_v7());
     let now = Utc::now();
     let row = channel::Model {
@@ -73,7 +74,7 @@ async fn open_channel(
         updated_at: now,
         deleted_at: None,
     };
-    let inserted = channel::Entity::insert(row.clone().into_active_model())
+    let inserted = channel::Entity::insert(row.into_active_model())
         .on_conflict(
             OnConflict::columns([channel::Column::DmBotLow, channel::Column::DmBotHigh])
                 .target_and_where(Expr::cust("kind = 'direct' AND deleted_at IS NULL"))
@@ -83,7 +84,7 @@ async fn open_channel(
         .exec_without_returning(transaction)
         .await?;
     if inserted == 1 {
-        return Ok((StatusCode::CREATED, row));
+        return Ok((StatusCode::CREATED, id));
     }
 
     // Read the channel in a new statement after the concurrent insert commits.
@@ -95,5 +96,5 @@ async fn open_channel(
         .one(transaction)
         .await?
         .ok_or_else(|| DbErr::RecordNotFound("Direct channel not found after insert.".into()))?;
-    Ok((StatusCode::OK, existing))
+    Ok((StatusCode::OK, ChannelId::from_uuid(existing.id)))
 }

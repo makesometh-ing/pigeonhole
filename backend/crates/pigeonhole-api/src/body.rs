@@ -3,9 +3,9 @@
 use std::str::FromStr;
 
 use axum::Json;
-use axum::extract::{FromRequest, FromRequestParts, Path, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::request::Parts;
-use pigeonhole_domain::{BotId, ChannelId};
+use pigeonhole_domain::{BotId, ChannelId, ReplyId, ThreadId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
@@ -28,6 +28,20 @@ where
 }
 
 #[derive(Debug)]
+pub(crate) struct ApiQuery<T>(pub(crate) T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Query(query) = Query::from_request_parts(parts, state)
+            .await
+            .map_err(|_error| ApiError::bad_query())?;
+        Ok(Self(query))
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct ApiPath<T>(pub(crate) T);
 
 pub(crate) trait PathId: FromStr {
@@ -40,6 +54,14 @@ impl PathId for ChannelId {
 
 impl PathId for BotId {
     const FIELD: &'static str = "bot_id";
+}
+
+impl PathId for ThreadId {
+    const FIELD: &'static str = "thread_id";
+}
+
+impl PathId for ReplyId {
+    const FIELD: &'static str = "reply_id";
 }
 
 impl<T: PathId, S: Send + Sync> FromRequestParts<S> for ApiPath<T> {

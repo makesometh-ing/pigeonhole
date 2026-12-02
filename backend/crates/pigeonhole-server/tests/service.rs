@@ -11,6 +11,8 @@ mod dms;
 mod inbox;
 #[path = "service/milestone_1.rs"]
 mod milestone_1;
+#[path = "service/replies.rs"]
+mod replies;
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Stdio;

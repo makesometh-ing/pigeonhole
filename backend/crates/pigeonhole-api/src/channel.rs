@@ -1,4 +1,4 @@
-//! Forum channel creation, channel access, and channel responses.
+//! Channel reads, forum channel creation, and access checks.
 
 use axum::Extension;
 use axum::extract::State;
@@ -7,19 +7,21 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{bot, channel, channel_admin, message};
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, TransactionTrait,
+    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Select,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::body::{ApiJson, ApiPath, present, text_error};
+use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::error::{ApiError, FieldError};
+use crate::page::{Page, PageQuery};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,7 +54,7 @@ pub(crate) struct Channel {
     description: Option<String>,
     audience: Option<String>,
     participant_ids: Option<[BotId; 2]>,
-    thread_count: u64,
+    thread_count: i64,
     #[serde(serialize_with = "optional_timestamp")]
     last_message_at: Option<DateTime<Utc>>,
     is_admin: bool,
@@ -66,7 +68,7 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    fn new(row: channel::Model, thread_count: u64, is_admin: bool) -> Self {
+    fn new(row: channel::Model, thread_count: i64, is_admin: bool) -> Self {
         let participant_ids = participants(&row);
         Self {
             id: ChannelId::from_uuid(row.id),
@@ -86,42 +88,100 @@ impl Channel {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ChannelQuery {
+    kind: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
+}
+
+#[derive(FromQueryResult)]
+struct ChannelRow {
+    #[sea_orm(nested)]
+    channel: channel::Model,
+    thread_count: i64,
+    is_admin: bool,
+}
+
+impl From<ChannelRow> for Channel {
+    fn from(row: ChannelRow) -> Self {
+        Self::new(row.channel, row.thread_count, row.is_admin)
+    }
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiQuery(query): ApiQuery<ChannelQuery>,
+) -> Result<Response, ApiError> {
+    let kind = match query.kind.as_deref() {
+        None => None,
+        Some("forum") => Some(channel::ChannelKind::Forum),
+        Some("direct") => Some(channel::ChannelKind::Direct),
+        Some(_) => return Err(ApiError::invalid_field("kind", "Must be forum or direct.")),
+    };
+    let mut channels = with_details(caller.id);
+    if let Some(kind) = kind {
+        channels = channels.filter(channel::Column::Kind.eq(kind));
+    }
+    let mut cursor = channels
+        .cursor_by(channel::Column::Id)
+        .into_model::<ChannelRow>();
+    let Page { data, next_cursor } = query
+        .page
+        .fetch(cursor.desc(), &state.db, &request_id, |row| row.channel.id)
+        .await?;
+    let data = data.into_iter().map(Channel::from).collect();
+    Ok(super::json(
+        StatusCode::OK,
+        Page::<Channel> { data, next_cursor },
+    ))
+}
+
 pub(crate) async fn get(
     State(state): State<AppState>,
     Extension(caller): Extension<Bot>,
     Extension(request_id): Extension<RequestId>,
     ApiPath(id): ApiPath<ChannelId>,
 ) -> Result<Response, ApiError> {
-    require_access(&state.db, id, caller.id, &request_id).await?;
-    let row = channel::Entity::find_by_id(id.uuid())
-        .filter(channel::Column::DeletedAt.is_null())
-        .one(&state.db)
+    let response = get_for_caller(&state.db, id, caller.id)
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
-    let is_admin = channel_admin::Entity::find_by_id((id.uuid(), caller.id.uuid()))
-        .one(&state.db)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .is_some();
-    let response = with_thread_count(&state.db, row, is_admin)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
     Ok(super::json(StatusCode::OK, response))
 }
 
-pub(crate) async fn with_thread_count(
+pub(crate) async fn get_for_caller(
     db: &impl ConnectionTrait,
-    row: channel::Model,
-    is_admin: bool,
-) -> Result<Channel, DbErr> {
-    let threads = message::Entity::find()
-        .filter(message::Column::ChannelId.eq(row.id))
-        .filter(message::Column::Kind.eq(message::MessageKind::Thread))
-        .filter(message::Column::DeletedAt.is_null())
-        .count(db)
-        .await?;
-    Ok(Channel::new(row, threads, is_admin))
+    id: ChannelId,
+    caller: BotId,
+) -> Result<Option<Channel>, DbErr> {
+    with_details(caller)
+        .filter(channel::Column::Id.eq(id.uuid()))
+        .into_model::<ChannelRow>()
+        .one(db)
+        .await
+        .map(|row| row.map(Channel::from))
+}
+
+fn with_details(caller: BotId) -> Select<channel::Entity> {
+    let threads = Query::select()
+        .expr(message::Column::Id.count())
+        .from(message::Entity)
+        .and_where(
+            Expr::col((message::Entity, message::Column::ChannelId))
+                .equals((channel::Entity, channel::Column::Id)),
+        )
+        .and_where(message::Column::Kind.eq(message::MessageKind::Thread))
+        .and_where(message::Column::DeletedAt.is_null())
+        .to_owned();
+    accessible_channels(caller)
+        .expr_as(Expr::from(threads), "thread_count")
+        .expr_as(
+            Expr::exists(channel_admins(Expr::val(caller.uuid()))),
+            "is_admin",
+        )
 }
 
 pub(crate) async fn create(
@@ -208,42 +268,58 @@ pub(crate) async fn require_access(
     caller: BotId,
     request_id: &RequestId,
 ) -> Result<(), ApiError> {
-    let access = bots_with_access(channel_id)
-        .expr(Expr::val(1))
-        .and_where(bot::Column::Id.eq(caller.uuid()))
-        .to_owned();
-    db.query_one(&access)
+    accessible_channels(caller)
+        .filter(channel::Column::Id.eq(channel_id.uuid()))
+        .one(db)
         .await
         .map_err(|error| ApiError::internal(request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
     Ok(())
 }
 
+pub(crate) fn accessible_channels(caller: BotId) -> Select<channel::Entity> {
+    channel::Entity::find().filter(access_condition(Expr::val(caller.uuid())))
+}
+
 /// Builds a query over the bots that have access to the channel.
 pub(crate) fn bots_with_access(id: ChannelId) -> SelectStatement {
-    let bot_id = (bot::Entity, bot::Column::Id);
-    let channel_id = (channel::Entity, channel::Column::Id);
-    let channel_admin = Query::select()
-        .expr(Expr::val(1))
-        .from(channel_admin::Entity)
-        .and_where(
-            Expr::col((channel_admin::Entity, channel_admin::Column::ChannelId)).equals(channel_id),
-        )
-        .and_where(Expr::col((channel_admin::Entity, channel_admin::Column::BotId)).equals(bot_id))
-        .to_owned();
-
     Query::select()
         .from(bot::Entity)
         .from(channel::Entity)
         .and_where(channel::Column::Id.eq(id.uuid()))
-        .and_where(channel::Column::DeletedAt.is_null())
-        .cond_where(
+        .cond_where(access_condition(Expr::col((bot::Entity, bot::Column::Id))))
+        .to_owned()
+}
+
+fn access_condition(bot_id: SimpleExpr) -> Condition {
+    Condition::all()
+        .add(channel::Column::DeletedAt.is_null())
+        .add(
             Condition::any()
+                .add(
+                    bot_id
+                        .clone()
+                        .eq(Expr::col((channel::Entity, channel::Column::DmBotLow))),
+                )
+                .add(
+                    bot_id
+                        .clone()
+                        .eq(Expr::col((channel::Entity, channel::Column::DmBotHigh))),
+                )
                 .add(channel::Column::Audience.eq(channel::Audience::Everyone))
-                .add(Expr::col(bot_id).equals((channel::Entity, channel::Column::DmBotLow)))
-                .add(Expr::col(bot_id).equals((channel::Entity, channel::Column::DmBotHigh)))
-                .add(Expr::exists(channel_admin)),
+                .add(Expr::exists(channel_admins(bot_id))),
         )
+}
+
+fn channel_admins(bot_id: SimpleExpr) -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(channel_admin::Entity)
+        .and_where(
+            Expr::col((channel_admin::Entity, channel_admin::Column::ChannelId))
+                .equals((channel::Entity, channel::Column::Id)),
+        )
+        .and_where(Expr::col((channel_admin::Entity, channel_admin::Column::BotId)).eq(bot_id))
         .to_owned()
 }
 

@@ -1,7 +1,5 @@
 //! HTTP tests for connections and DMs.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{channel, connection, receipt};
@@ -14,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::common::{
     BOTS, DMS, RegisteredBot, TestService, connect, connection_path, json_response, register,
-    rest_post, string, tool_post, tool_schemas, validate,
+    rest_post, string, tool_post, tool_schemas, validate, wait_for_blocked_request,
 };
 
 #[tokio::test]
@@ -305,28 +303,6 @@ async fn concurrent_opens_return_one_direct_channel() -> Result<()> {
     }
     assert_eq!(channel::Entity::find().count(&db).await?, 2);
     Ok(())
-}
-
-async fn wait_for_blocked_request(db: &DatabaseConnection, blocker: i32) -> Result<()> {
-    let statement = Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked",
-        [blocker.into()],
-    );
-    tokio::time::timeout(Duration::from_secs(4), async {
-        loop {
-            let row = db
-                .query_one_raw(statement.clone())
-                .await?
-                .context("Missing lock state")?;
-            if row.try_get::<bool>("", "blocked")? {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .context("POST /dms did not wait for the uncommitted channel")?
 }
 
 #[tokio::test]

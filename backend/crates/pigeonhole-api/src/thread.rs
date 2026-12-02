@@ -1,4 +1,4 @@
-//! Thread posting, including the access check and receipt creation.
+//! Thread reads and posting.
 
 use axum::Extension;
 use axum::extract::State;
@@ -6,22 +6,22 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
-use pigeonhole_entity::{bot, channel, message, receipt};
-use sea_orm::sea_query::{Expr, LockType, Query};
+use pigeonhole_entity::{channel, message};
 use sea_orm::{
-    ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, Set, TransactionTrait,
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
+    Select, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::body::{ApiJson, ApiPath, present, text_error};
+use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
-use crate::channel::{bots_with_access, participants, require_access};
-use crate::connection;
-use crate::error::{ApiError, FieldError};
+use crate::channel::{accessible_channels, require_access};
+use crate::error::ApiError;
+use crate::page::{Page, PageQuery};
+use crate::posting;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +69,59 @@ impl From<message::Model> for Thread {
     }
 }
 
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(thread_id): ApiPath<ThreadId>,
+) -> Result<Response, ApiError> {
+    let row = readable_threads(caller.id)
+        .filter(message::Column::Id.eq(thread_id.uuid()))
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::thread_not_found)?;
+    Ok(super::json(StatusCode::OK, Thread::from(row)))
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(channel_id): ApiPath<ChannelId>,
+    ApiQuery(query): ApiQuery<PageQuery>,
+) -> Result<Response, ApiError> {
+    require_access(&state.db, channel_id, caller.id, &request_id).await?;
+    let mut cursor = readable_threads(caller.id)
+        .filter(message::Column::ChannelId.eq(channel_id.uuid()))
+        .cursor_by(message::Column::Id);
+    let Page { data, next_cursor } = query
+        .fetch(cursor.desc(), &state.db, &request_id, |row| row.id)
+        .await?;
+    let data = data.into_iter().map(Thread::from).collect();
+    Ok(super::json(
+        StatusCode::OK,
+        Page::<Thread> { data, next_cursor },
+    ))
+}
+
+pub(crate) fn live_threads() -> Select<message::Entity> {
+    message::Entity::find()
+        .filter(message::Column::Kind.eq(message::MessageKind::Thread))
+        .filter(message::Column::DeletedAt.is_null())
+}
+
+pub(crate) fn readable_threads(caller: BotId) -> Select<message::Entity> {
+    live_threads().filter(
+        message::Column::ChannelId.in_subquery(
+            accessible_channels(caller)
+                .select_only()
+                .column(channel::Column::Id)
+                .into_query(),
+        ),
+    )
+}
+
 pub(crate) async fn post(
     State(state): State<AppState>,
     Extension(caller): Extension<Bot>,
@@ -83,26 +136,12 @@ pub(crate) async fn post(
         .begin()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = channel::Entity::find_by_id(channel_id.uuid())
-        .filter(channel::Column::DeletedAt.is_null())
-        .lock(LockType::NoKeyUpdate)
-        .one(&transaction)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?
-        .ok_or_else(ApiError::channel_not_found)?;
-    require_access(&transaction, channel_id, caller.id, &request_id).await?;
-    match channel.kind {
-        channel::ChannelKind::Forum if request.title.is_none() => {
-            return Err(ApiError::validation(vec![FieldError {
-                field: "title".to_owned(),
-                problem: "Title is required for a thread in a forum channel.".into(),
-            }]));
-        }
-        channel::ChannelKind::Direct => {
-            let pair = participants(&channel).expect("A direct channel has two participants");
-            connection::require(&transaction, &request_id, pair).await?;
-        }
-        channel::ChannelKind::Forum => {}
+    let channel = posting::lock_channel(&transaction, channel_id, caller.id, &request_id).await?;
+    if channel.kind == channel::ChannelKind::Forum && request.title.is_none() {
+        return Err(ApiError::invalid_field(
+            "title",
+            "Title is required for a thread in a forum channel.",
+        ));
     }
 
     let row = insert_thread(&transaction, channel_id, caller.id, request)
@@ -139,43 +178,8 @@ async fn insert_thread(
     })
     .exec_with_returning(transaction)
     .await?;
-    insert_receipts(transaction, &row).await?;
-    channel::Entity::update_many()
-        .col_expr(channel::Column::LastMessageAt, Expr::val(row.created_at))
-        .filter(channel::Column::Id.eq(channel_id.uuid()))
-        .exec(transaction)
-        .await?;
+    posting::record(transaction, &row).await?;
     Ok(row)
-}
-
-async fn insert_receipts(
-    transaction: &DatabaseTransaction,
-    message: &message::Model,
-) -> Result<(), DbErr> {
-    let mut recipients = bots_with_access(ChannelId::from_uuid(message.channel_id));
-    recipients
-        .column((bot::Entity, bot::Column::Id))
-        .expr(Expr::val(message.id))
-        .expr(Expr::val(message.channel_id))
-        .expr(Expr::val(receipt::State::New.to_value()))
-        .expr(Expr::val(message.created_at));
-    if let Some(author_id) = message.author_id {
-        recipients.and_where(bot::Column::Id.ne(author_id));
-    }
-    let mut insert = Query::insert();
-    insert
-        .into_table(receipt::Entity)
-        .columns([
-            receipt::Column::BotId,
-            receipt::Column::MessageId,
-            receipt::Column::ChannelId,
-            receipt::Column::State,
-            receipt::Column::ReceivedAt,
-        ])
-        .select_from(recipients)
-        .expect("The receipt insert and select have the same number of columns");
-    transaction.execute(&insert).await?;
-    Ok(())
 }
 
 impl CreateThread {

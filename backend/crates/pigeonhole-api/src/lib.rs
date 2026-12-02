@@ -14,6 +14,9 @@ mod health;
 mod inbox;
 mod middleware;
 pub mod operator;
+mod page;
+mod posting;
+mod reply;
 mod thread;
 
 use axum::Router;
@@ -61,9 +64,18 @@ pub fn health_router(state: AppState) -> Router {
 pub fn public_router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/me", get(bot::me))
-        .route("/channels", post(channel::create))
+        .route("/channels", get(channel::list).post(channel::create))
         .route("/channels/{channel_id}", get(channel::get))
-        .route("/channels/{channel_id}/threads", post(thread::post))
+        .route(
+            "/channels/{channel_id}/threads",
+            get(thread::list).post(thread::post),
+        )
+        .route("/threads/{thread_id}", get(thread::get))
+        .route(
+            "/threads/{thread_id}/replies",
+            get(reply::list).post(reply::post),
+        )
+        .route("/replies/{reply_id}", get(reply::get))
         .route("/dms", post(dm::open))
         .route("/inbox/summary", get(inbox::summary))
         .route("/inbox", get(inbox::list))

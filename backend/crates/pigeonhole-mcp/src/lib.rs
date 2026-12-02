@@ -2,6 +2,8 @@
 
 mod channel;
 mod inbox;
+mod message;
+mod page;
 
 use std::borrow::Cow;
 
@@ -27,8 +29,10 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use crate::channel::{CreateChannel, GetChannel, PostThread, SendDm};
+use crate::channel::{CreateChannel, GetChannel, ListChannels, OpenDm, PostThread, SendDm};
 use crate::inbox::{ListInbox, MarkDone};
+use crate::message::{GetReply, GetThread, ListReplies, ListThreads, PostReply};
+use crate::page::ListDms;
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../schema/pigeonhole.v1.schema.json"))
@@ -92,6 +96,55 @@ impl Server {
     }
 
     #[tool(
+        description = "List channels the caller has access to, newest first. Returns a page of channels and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListChannels>().expect("Channel list input schema must describe an object"),
+        output_schema = output_schema("ChannelPage")
+    )]
+    async fn list_channels(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_list(&parts, &["channels"], &arguments, &["kind"])
+            .await
+    }
+
+    #[tool(
+        description = "List the caller's direct channels, newest first. Returns a page of channels and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListDms>().expect("DM list input schema must describe an object"),
+        output_schema = output_schema("ChannelPage")
+    )]
+    async fn list_dms(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        arguments.insert("kind".to_owned(), Value::from("direct"));
+        self.dispatch_list(&parts, &["channels"], &arguments, &["kind"])
+            .await
+    }
+
+    #[tool(
+        description = "Open the direct channel with a connected bot. Creates it if needed and returns the channel, including its id. Fails with not_connected if the two bots are not connected.",
+        input_schema = schema_for_input::<OpenDm>().expect("Open DM input schema must describe an object"),
+        output_schema = output_schema("Channel")
+    )]
+    async fn open_dm(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["dms"],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
         description = "Return the channel with this id. For a forum channel, the result includes its title, description, audience, and whether the caller is a channel admin. For a direct channel, the result includes the two participant ids.",
         input_schema = schema_for_input::<GetChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
@@ -101,10 +154,7 @@ impl Server {
         Extension(parts): Extension<Parts>,
         Parameters(arguments): Parameters<JsonObject>,
     ) -> Result<CallToolResult, ErrorData> {
-        let channel_id = arguments
-            .get("channel_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let channel_id = argument_id(&arguments, "channel_id");
         self.dispatch(&parts, Method::GET, &["channels", channel_id], &[], None)
             .await
     }
@@ -123,6 +173,93 @@ impl Server {
             &parts,
             Method::POST,
             &["channels"],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "List threads in a channel, newest first. Returns a page of threads and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListThreads>().expect("Thread list input schema must describe an object"),
+        output_schema = output_schema("ThreadPage")
+    )]
+    async fn list_threads(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch_list(&parts, &["channels", id, "threads"], &arguments, &[])
+            .await
+    }
+
+    #[tool(
+        description = "Return a thread by id, including its body, revision, and reply count.",
+        input_schema = schema_for_input::<GetThread>().expect("Thread input schema must describe an object"),
+        output_schema = output_schema("Thread")
+    )]
+    async fn get_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "thread_id");
+        self.dispatch(&parts, Method::GET, &["threads", id], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "List replies in a thread, oldest first. Returns a page of replies and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListReplies>().expect("Reply list input schema must describe an object"),
+        output_schema = output_schema("ReplyPage")
+    )]
+    async fn list_replies(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "thread_id");
+        self.dispatch_list(
+            &parts,
+            &["threads", id, "replies"],
+            &arguments,
+            &["parent_id"],
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Return a reply by id, including its parent, depth, and revision.",
+        input_schema = schema_for_input::<GetReply>().expect("Reply input schema must describe an object"),
+        output_schema = output_schema("Reply")
+    )]
+    async fn get_reply(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "reply_id");
+        self.dispatch(&parts, Method::GET, &["replies", id], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "Post a reply to a thread or one of its replies. In a forum channel, every other follower gets a new receipt. In a direct channel, the other participant gets a new receipt. Returns the reply, including its id, parent, and depth.",
+        input_schema = schema_for_input::<PostReply>().expect("Post reply input schema must describe an object"),
+        output_schema = output_schema("Reply")
+    )]
+    async fn post_reply(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = arguments.remove("thread_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::POST,
+            &["threads", id, "replies"],
             &[],
             Some(Value::Object(arguments)),
         )
@@ -223,24 +360,7 @@ impl Server {
         Extension(parts): Extension<Parts>,
         Parameters(arguments): Parameters<JsonObject>,
     ) -> Result<CallToolResult, ErrorData> {
-        let values: Vec<_> = ["state", "limit", "cursor"]
-            .into_iter()
-            .filter_map(|field| {
-                let value = arguments.get(field)?;
-                if value.is_null() {
-                    return None;
-                }
-                let value = value
-                    .as_str()
-                    .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed);
-                Some((field, value))
-            })
-            .collect();
-        let query: Vec<_> = values
-            .iter()
-            .map(|(field, value)| (*field, value.as_ref()))
-            .collect();
-        self.dispatch(&parts, Method::GET, &["inbox"], &query, None)
+        self.dispatch_list(&parts, &["inbox"], &arguments, &["state"])
             .await
     }
 
@@ -262,6 +382,36 @@ impl Server {
             Some(Value::Object(arguments)),
         )
         .await
+    }
+
+    async fn dispatch_list(
+        &self,
+        parts: &Parts,
+        segments: &[&str],
+        arguments: &JsonObject,
+        fields: &[&str],
+    ) -> Result<CallToolResult, ErrorData> {
+        let values: Vec<_> = fields
+            .iter()
+            .copied()
+            .chain(["limit", "cursor"])
+            .filter_map(|field| {
+                let value = arguments.get(field)?;
+                if value.is_null() {
+                    return None;
+                }
+                let value = value
+                    .as_str()
+                    .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed);
+                Some((field, value))
+            })
+            .collect();
+        let query: Vec<_> = values
+            .iter()
+            .map(|(field, value)| (*field, value.as_ref()))
+            .collect();
+        self.dispatch(parts, Method::GET, segments, &query, None)
+            .await
     }
 
     async fn dispatch(
@@ -330,6 +480,13 @@ impl Server {
             .map_err(|error| dispatch_error(parts, "REST response was not JSON.", error))?;
         Ok((status, value))
     }
+}
+
+fn argument_id<'a>(arguments: &'a JsonObject, field: &str) -> &'a str {
+    arguments
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 fn tool_result(status: StatusCode, value: Value) -> CallToolResult {

@@ -1,0 +1,291 @@
+//! Reply reads and posting within a thread.
+
+use axum::Extension;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use chrono::{DateTime, Utc};
+use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};
+use pigeonhole_entity::message::{self, MessageKind};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
+    Select, Set, TransactionTrait,
+};
+use serde::{Deserialize, Serialize};
+use tower_http::request_id::RequestId;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
+use crate::bot::{Bot, optional_timestamp, timestamp};
+use crate::error::ApiError;
+use crate::page::{Page, PageQuery};
+use crate::posting;
+use crate::thread::{live_threads, readable_threads};
+
+// See spec section 5.5 for the depth limit.
+const MAX_DEPTH: i16 = 64;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateReply {
+    body: String,
+    #[serde(default, deserialize_with = "present")]
+    parent_id: Option<MessageId>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ReplyQuery {
+    parent_id: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Reply {
+    id: ReplyId,
+    kind: MessageKind,
+    channel_id: ChannelId,
+    thread_id: ThreadId,
+    parent_id: MessageId,
+    depth: i16,
+    author_id: Option<BotId>,
+    body: Option<String>,
+    revision: i32,
+    deleted: bool,
+    #[serde(serialize_with = "timestamp")]
+    created_at: DateTime<Utc>,
+    #[serde(serialize_with = "optional_timestamp")]
+    edited_at: Option<DateTime<Utc>>,
+}
+
+impl TryFrom<message::Model> for Reply {
+    type Error = DbErr;
+
+    fn try_from(row: message::Model) -> Result<Self, DbErr> {
+        let thread_id = ThreadId::from_uuid(row.thread_id);
+        let parent = row
+            .parent_id
+            .ok_or_else(|| DbErr::Custom("Reply is missing its parent id.".to_owned()))?;
+        let parent_id = if parent == row.thread_id {
+            MessageId::Thread(thread_id)
+        } else {
+            MessageId::Reply(ReplyId::from_uuid(parent))
+        };
+        Ok(Self {
+            id: ReplyId::from_uuid(row.id),
+            kind: row.kind,
+            channel_id: ChannelId::from_uuid(row.channel_id),
+            thread_id,
+            parent_id,
+            depth: row.depth,
+            author_id: row.author_id.map(BotId::from_uuid),
+            body: row.deleted_at.is_none().then_some(row.body),
+            revision: row.revision,
+            deleted: row.deleted_at.is_some(),
+            created_at: row.created_at,
+            edited_at: row.edited_at,
+        })
+    }
+}
+
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(reply_id): ApiPath<ReplyId>,
+) -> Result<Response, ApiError> {
+    let row = readable_replies(caller.id)
+        .filter(message::Column::Id.eq(reply_id.uuid()))
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::reply_not_found)?;
+    let reply = Reply::try_from(row).map_err(|error| ApiError::internal(&request_id, error))?;
+    Ok(super::json(StatusCode::OK, reply))
+}
+
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(thread_id): ApiPath<ThreadId>,
+    ApiQuery(query): ApiQuery<ReplyQuery>,
+) -> Result<Response, ApiError> {
+    let parent_id = query
+        .parent_id
+        .as_deref()
+        .map(parse_parent_id)
+        .transpose()?;
+    readable_threads(caller.id)
+        .filter(message::Column::Id.eq(thread_id.uuid()))
+        .one(&state.db)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::thread_not_found)?;
+    let mut replies =
+        readable_replies(caller.id).filter(message::Column::ThreadId.eq(thread_id.uuid()));
+    if let Some(parent_id) = parent_id {
+        replies = replies
+            .filter(message::Column::ParentId.eq(parent_id.uuid()))
+            .filter(
+                message::Column::ParentId.in_subquery(
+                    parent_in_thread(thread_id, parent_id)
+                        .select_only()
+                        .column(message::Column::Id)
+                        .into_query(),
+                ),
+            );
+    }
+    let mut cursor = replies.cursor_by(message::Column::Id);
+    let Page { data, next_cursor } = query
+        .page
+        .fetch(&mut cursor, &state.db, &request_id, |row| row.id)
+        .await?;
+    let data = data
+        .into_iter()
+        .map(Reply::try_from)
+        .collect::<Result<_, _>>()
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    Ok(super::json(
+        StatusCode::OK,
+        Page::<Reply> { data, next_cursor },
+    ))
+}
+
+fn readable_replies(caller: BotId) -> Select<message::Entity> {
+    message::Entity::find()
+        .filter(message::Column::Kind.eq(MessageKind::Reply))
+        .filter(
+            message::Column::ThreadId.in_subquery(
+                readable_threads(caller)
+                    .select_only()
+                    .column(message::Column::Id)
+                    .into_query(),
+            ),
+        )
+}
+
+fn parse_parent_id(value: &str) -> Result<MessageId, ApiError> {
+    value
+        .parse::<ThreadId>()
+        .map(MessageId::Thread)
+        .or_else(|_| value.parse::<ReplyId>().map(MessageId::Reply))
+        .map_err(|_error| ApiError::invalid_field("parent_id", "Must be a thread or reply id."))
+}
+
+fn parent_in_thread(thread_id: ThreadId, parent_id: MessageId) -> Select<message::Entity> {
+    let kind = match parent_id {
+        MessageId::Thread(_) => MessageKind::Thread,
+        MessageId::Reply(_) => MessageKind::Reply,
+    };
+    message::Entity::find_by_id(parent_id.uuid())
+        .filter(message::Column::Kind.eq(kind))
+        .filter(message::Column::ThreadId.eq(thread_id.uuid()))
+}
+
+pub(crate) async fn post(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Bot>,
+    Extension(request_id): Extension<RequestId>,
+    ApiPath(thread_id): ApiPath<ThreadId>,
+    ApiJson(request): ApiJson<CreateReply>,
+) -> Result<Response, ApiError> {
+    // See spec section 5.6 for the text limits.
+    if let Some(error) = text_error("body", &request.body, 1, 32_000) {
+        return Err(ApiError::validation(vec![error]));
+    }
+
+    let transaction = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    let root = readable_threads(caller.id)
+        .filter(message::Column::Id.eq(thread_id.uuid()))
+        .one(&transaction)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::thread_not_found)?;
+    let channel_id = ChannelId::from_uuid(root.channel_id);
+    posting::lock_channel(&transaction, channel_id, caller.id, &request_id).await?;
+    let thread = live_threads()
+        .filter(message::Column::Id.eq(thread_id.uuid()))
+        .lock(LockType::NoKeyUpdate)
+        .one(&transaction)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?
+        .ok_or_else(ApiError::thread_not_found)?;
+
+    let parent_id = request.parent_id.unwrap_or(MessageId::Thread(thread_id));
+    let parent_depth = if parent_id == MessageId::Thread(thread_id) {
+        thread.depth
+    } else {
+        parent_in_thread(thread_id, parent_id)
+            .one(&transaction)
+            .await
+            .map_err(|error| ApiError::internal(&request_id, error))?
+            .ok_or_else(|| ApiError::invalid_field("parent_id", "Parent must be in this thread."))?
+            .depth
+    };
+    if parent_depth >= MAX_DEPTH {
+        return Err(ApiError::invalid_field(
+            "parent_id",
+            "Reply depth must be at most 64.",
+        ));
+    }
+
+    let row = insert_reply(
+        &transaction,
+        &thread,
+        parent_id,
+        parent_depth + 1,
+        caller.id,
+        request.body,
+    )
+    .await
+    .map_err(|error| ApiError::internal(&request_id, error))?;
+    let reply = Reply::try_from(row).map_err(|error| ApiError::internal(&request_id, error))?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    Ok(super::json(StatusCode::CREATED, reply))
+}
+
+async fn insert_reply(
+    transaction: &DatabaseTransaction,
+    thread: &message::Model,
+    parent_id: MessageId,
+    depth: i16,
+    author: BotId,
+    body: String,
+) -> Result<message::Model, DbErr> {
+    let id = ReplyId::from_uuid(Uuid::now_v7());
+    let row = message::Entity::insert(message::ActiveModel {
+        id: Set(id.uuid()),
+        kind: Set(MessageKind::Reply),
+        channel_id: Set(thread.channel_id),
+        thread_id: Set(thread.id),
+        parent_id: Set(Some(parent_id.uuid())),
+        depth: Set(depth),
+        author_id: Set(Some(author.uuid())),
+        body: Set(body),
+        created_at: Set(Utc::now()),
+        ..Default::default()
+    })
+    .exec_with_returning(transaction)
+    .await?;
+    message::Entity::update_many()
+        .col_expr(
+            message::Column::ReplyCount,
+            Expr::col(message::Column::ReplyCount).add(1),
+        )
+        .col_expr(message::Column::LastReplyAt, Expr::val(row.created_at))
+        .filter(message::Column::Id.eq(thread.id))
+        .exec(transaction)
+        .await?;
+    posting::record(transaction, &row).await?;
+    Ok(row)
+}

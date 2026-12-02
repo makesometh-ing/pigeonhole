@@ -3,12 +3,11 @@
 pub(super) mod mark;
 
 use axum::Extension;
-use axum::extract::{Query, State, rejection::QueryRejection};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
-use pigeonhole_domain::{BotId, ChannelId, MessageId, ReplyId, ThreadId};
+use pigeonhole_domain::ChannelId;
 use pigeonhole_entity::{channel, message, receipt};
 use sea_orm::{
     ColumnTrait, DbErr, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
@@ -19,19 +18,18 @@ use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::body::ApiQuery;
 use crate::bot::{Bot, optional_timestamp, timestamp};
-use crate::error::{ApiError, FieldError};
+use crate::error::ApiError;
+use crate::page::{Page, PageQuery};
+use crate::reply::Reply;
 use crate::thread::Thread;
-
-// See spec section 9.2 for the list limits.
-const DEFAULT_LIMIT: u64 = 50;
-const MAX_LIMIT: u64 = 200;
 
 #[derive(Deserialize)]
 pub(crate) struct InboxQuery {
     state: Option<String>,
-    limit: Option<String>,
-    cursor: Option<String>,
+    #[serde(flatten)]
+    page: PageQuery,
 }
 
 impl InboxQuery {
@@ -39,40 +37,9 @@ impl InboxQuery {
         match self.state.as_deref() {
             None | Some("new") => Ok(receipt::State::New),
             Some("done") => Ok(receipt::State::Done),
-            Some(_) => Err(invalid_query_field("state", "Must be new or done.")),
+            Some(_) => Err(ApiError::invalid_field("state", "Must be new or done.")),
         }
     }
-
-    fn limit(&self) -> Result<u64, ApiError> {
-        let Some(limit) = &self.limit else {
-            return Ok(DEFAULT_LIMIT);
-        };
-        limit
-            .parse()
-            .ok()
-            .filter(|limit| (1..=MAX_LIMIT).contains(limit))
-            .ok_or_else(|| invalid_query_field("limit", "Must be an integer from 1 to 200."))
-    }
-
-    fn cursor(&self) -> Result<Option<Uuid>, ApiError> {
-        self.cursor
-            .as_ref()
-            .map(|cursor| {
-                URL_SAFE_NO_PAD
-                    .decode(cursor)
-                    .ok()
-                    .and_then(|bytes| Uuid::from_slice(&bytes).ok())
-                    .ok_or_else(|| invalid_query_field("cursor", "Must be a valid cursor."))
-            })
-            .transpose()
-    }
-}
-
-fn invalid_query_field(field: &str, problem: &'static str) -> ApiError {
-    ApiError::validation(vec![FieldError {
-        field: field.to_owned(),
-        problem: problem.into(),
-    }])
 }
 
 #[derive(FromQueryResult)]
@@ -129,12 +96,6 @@ pub(crate) async fn summary(
 }
 
 #[derive(Serialize)]
-struct InboxPage {
-    data: Vec<InboxItem>,
-    next_cursor: Option<String>,
-}
-
-#[derive(Serialize)]
 struct InboxItem {
     message: InboxMessage,
     channel: InboxChannel,
@@ -159,55 +120,14 @@ enum InboxMessage {
     Reply(Reply),
 }
 
-#[derive(Serialize)]
-struct Reply {
-    id: ReplyId,
-    kind: message::MessageKind,
-    channel_id: ChannelId,
-    thread_id: ThreadId,
-    parent_id: MessageId,
-    depth: i16,
-    author_id: Option<BotId>,
-    body: String,
-    revision: i32,
-    deleted: bool,
-    #[serde(serialize_with = "timestamp")]
-    created_at: DateTime<Utc>,
-    #[serde(serialize_with = "optional_timestamp")]
-    edited_at: Option<DateTime<Utc>>,
-}
-
 impl TryFrom<message::Model> for InboxMessage {
     type Error = DbErr;
 
     fn try_from(row: message::Model) -> Result<Self, DbErr> {
         match row.kind {
-            message::MessageKind::Thread => return Ok(Self::Thread(Thread::from(row))),
-            message::MessageKind::Reply => {}
+            message::MessageKind::Thread => Ok(Self::Thread(Thread::from(row))),
+            message::MessageKind::Reply => Ok(Self::Reply(Reply::try_from(row)?)),
         }
-        let thread_id = ThreadId::from_uuid(row.thread_id);
-        let parent = row
-            .parent_id
-            .ok_or_else(|| DbErr::Custom("Reply is missing its parent id.".to_owned()))?;
-        let parent_id = if parent == row.thread_id {
-            MessageId::Thread(thread_id)
-        } else {
-            MessageId::Reply(ReplyId::from_uuid(parent))
-        };
-        Ok(Self::Reply(Reply {
-            id: ReplyId::from_uuid(row.id),
-            kind: row.kind,
-            channel_id: ChannelId::from_uuid(row.channel_id),
-            thread_id,
-            parent_id,
-            depth: row.depth,
-            author_id: row.author_id.map(BotId::from_uuid),
-            body: row.body,
-            revision: row.revision,
-            deleted: row.deleted_at.is_some(),
-            created_at: row.created_at,
-            edited_at: row.edited_at,
-        }))
     }
 }
 
@@ -215,10 +135,8 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Extension(caller): Extension<Bot>,
     Extension(request_id): Extension<RequestId>,
-    query: Result<Query<InboxQuery>, QueryRejection>,
+    ApiQuery(query): ApiQuery<InboxQuery>,
 ) -> Result<Response, ApiError> {
-    let Query(query) = query.map_err(|_error| ApiError::bad_query())?;
-    let limit = query.limit()?;
     let mut cursor = receipt::Entity::find()
         .find_also_related(message::Entity)
         .and_also_related(channel::Entity)
@@ -227,23 +145,13 @@ pub(crate) async fn list(
         .filter(message::Column::DeletedAt.is_null())
         .filter(channel::Column::DeletedAt.is_null())
         .cursor_by(receipt::Column::MessageId);
-    if let Some(after) = query.cursor()? {
-        cursor.after(after);
-    }
-    // Read one extra row to see whether another page follows.
-    let mut rows = cursor
-        .first(limit + 1)
-        .all(&state.db)
-        .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
-    let next_cursor = if u64::try_from(rows.len()) == Ok(limit + 1) {
-        rows.pop();
-        rows.last()
-            .map(|(receipt, _, _)| URL_SAFE_NO_PAD.encode(receipt.message_id.as_bytes()))
-    } else {
-        None
-    };
-    let data = rows
+    let Page { data, next_cursor } = query
+        .page
+        .fetch(&mut cursor, &state.db, &request_id, |(receipt, _, _)| {
+            receipt.message_id
+        })
+        .await?;
+    let data = data
         .into_iter()
         .map(|(receipt, message, channel)| {
             let (Some(message), Some(channel)) = (message, channel) else {
@@ -265,5 +173,8 @@ pub(crate) async fn list(
         })
         .collect::<Result<_, _>>()
         .map_err(|error| ApiError::internal(&request_id, error))?;
-    Ok(super::json(StatusCode::OK, InboxPage { data, next_cursor }))
+    Ok(super::json(
+        StatusCode::OK,
+        Page::<InboxItem> { data, next_cursor },
+    ))
 }

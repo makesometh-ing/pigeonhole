@@ -2,6 +2,39 @@
 
 use schemars::JsonSchema;
 
+use crate::page::Page;
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "The REST API validates the channel kind and query."
+)]
+pub(crate) struct ListChannels {
+    /// Channel kind to list. Omit it to list both kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<ChannelKind>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[expect(dead_code, reason = "The tool schema describes the channel kinds.")]
+enum ChannelKind {
+    Forum,
+    Direct,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the bot id.")]
+pub(crate) struct OpenDm {
+    /// Id of the connected bot to open the direct channel with.
+    #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    bot_id: String,
+}
+
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "The REST API validates the channel id.")]
