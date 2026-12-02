@@ -6,9 +6,11 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use pigeonhole_domain::{BotId, ChannelId};
-use pigeonhole_entity::{channel, channel_admin};
+use pigeonhole_entity::{bot, channel, channel_admin};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{
-    ActiveEnum, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel, TransactionTrait,
+    ActiveEnum, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    PaginatorTrait, QueryFilter, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::request_id::RequestId;
@@ -69,14 +71,34 @@ pub(crate) async fn create(
     Extension(request_id): Extension<RequestId>,
     ApiJson(request): ApiJson<CreateChannel>,
 ) -> Result<Response, ApiError> {
-    request.validate(caller.id)?;
+    let admin_ids = request.validate(caller.id)?;
+    let transaction = state
+        .db
+        .begin()
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    let registered = bot::Entity::find()
+        .filter(bot::Column::Id.is_in(admin_ids.iter().map(BotId::uuid)))
+        .count(&transaction)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    if usize::try_from(registered) != Ok(admin_ids.len()) {
+        return Err(ApiError::validation(vec![FieldError {
+            field: "admin_ids".to_owned(),
+            problem: "Each id must belong to a registered bot.".into(),
+        }]));
+    }
 
-    let row = insert_channel(&state.db, caller.id, request)
+    let row = insert_channel(&transaction, request, &admin_ids)
+        .await
+        .map_err(|error| ApiError::internal(&request_id, error))?;
+    transaction
+        .commit()
         .await
         .map_err(|error| ApiError::internal(&request_id, error))?;
     let channel = Channel {
         id: ChannelId::from_uuid(row.id),
-        kind: row.kind,
+        kind: row.kind.to_value(),
         title: row.title,
         description: row.description,
         audience: row.audience.map(|audience| audience.to_value()),
@@ -93,15 +115,15 @@ pub(crate) async fn create(
 }
 
 async fn insert_channel(
-    db: &DatabaseConnection,
-    caller: BotId,
+    transaction: &DatabaseTransaction,
     request: CreateChannel,
+    admin_ids: &[BotId],
 ) -> Result<channel::Model, DbErr> {
     let id = ChannelId::from_uuid(Uuid::now_v7());
     let now = Utc::now();
     let row = channel::Model {
         id: id.uuid(),
-        kind: "forum".to_owned(),
+        kind: channel::ChannelKind::Forum,
         title: Some(request.title),
         description: request.description,
         audience: Some(channel::Audience::Everyone),
@@ -113,26 +135,52 @@ async fn insert_channel(
         deleted_at: None,
     };
 
-    let transaction = db.begin().await?;
     let row = channel::Entity::insert(row.into_active_model())
-        .exec_with_returning(&transaction)
+        .exec_with_returning(transaction)
         .await?;
-    channel_admin::Entity::insert(
+    channel_admin::Entity::insert_many(admin_ids.iter().map(|bot_id| {
         channel_admin::Model {
             channel_id: id.uuid(),
-            bot_id: caller.uuid(),
+            bot_id: bot_id.uuid(),
             added_at: now,
         }
-        .into_active_model(),
-    )
-    .exec_without_returning(&transaction)
+        .into_active_model()
+    }))
+    .exec_without_returning(transaction)
     .await?;
-    transaction.commit().await?;
     Ok(row)
 }
 
+/// Builds a query over the bots that have access to the channel.
+pub(crate) fn bots_with_access(id: ChannelId) -> SelectStatement {
+    let bot_id = (bot::Entity, bot::Column::Id);
+    let channel_id = (channel::Entity, channel::Column::Id);
+    let channel_admin = Query::select()
+        .expr(Expr::val(1))
+        .from(channel_admin::Entity)
+        .and_where(
+            Expr::col((channel_admin::Entity, channel_admin::Column::ChannelId)).equals(channel_id),
+        )
+        .and_where(Expr::col((channel_admin::Entity, channel_admin::Column::BotId)).equals(bot_id))
+        .to_owned();
+
+    Query::select()
+        .from(bot::Entity)
+        .from(channel::Entity)
+        .and_where(channel::Column::Id.eq(id.uuid()))
+        .and_where(channel::Column::DeletedAt.is_null())
+        .cond_where(
+            Condition::any()
+                .add(channel::Column::Audience.eq(channel::Audience::Everyone))
+                .add(Expr::col(bot_id).equals((channel::Entity, channel::Column::DmBotLow)))
+                .add(Expr::col(bot_id).equals((channel::Entity, channel::Column::DmBotHigh)))
+                .add(Expr::exists(channel_admin)),
+        )
+        .to_owned()
+}
+
 impl CreateChannel {
-    fn validate(&self, caller: BotId) -> Result<(), ApiError> {
+    fn validate(&self, caller: BotId) -> Result<Vec<BotId>, ApiError> {
         // See spec section 5.6 for the text limits.
         let mut errors: Vec<_> = [
             text_error("title", &self.title, 1, 200),
@@ -147,17 +195,30 @@ impl CreateChannel {
             AudienceSetting::Everyone => {}
             AudienceSetting::List { .. } => errors.push(FieldError {
                 field: "audience".to_owned(),
-                problem: "Only the everyone audience is available.".into(),
+                problem: "Only audience everyone is accepted.".into(),
             }),
         }
-        if !self.admin_ids.is_empty() && self.admin_ids != [caller] {
+        let mut admin_ids: Vec<_> = self
+            .admin_ids
+            .iter()
+            .copied()
+            .filter(|id| *id != caller)
+            .collect();
+        admin_ids.sort_unstable();
+        if self.admin_ids.len() > 256 {
             errors.push(FieldError {
                 field: "admin_ids".to_owned(),
-                problem: "Only the caller can be named as a channel admin.".into(),
+                problem: "At most 256 bot ids can be provided.".into(),
+            });
+        } else if admin_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            errors.push(FieldError {
+                field: "admin_ids".to_owned(),
+                problem: "Ids of other bots must be unique.".into(),
             });
         }
         if errors.is_empty() {
-            Ok(())
+            admin_ids.push(caller);
+            Ok(admin_ids)
         } else {
             Err(ApiError::validation(errors))
         }

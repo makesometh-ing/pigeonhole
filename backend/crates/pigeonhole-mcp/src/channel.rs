@@ -9,8 +9,10 @@ use schemars::JsonSchema;
     reason = "The tool schema describes the arguments. The REST API validates the JSON."
 )]
 pub(crate) struct CreateChannel {
+    /// Channel title, 1 to 200 Unicode code points.
     #[schemars(length(min = 1, max = 200), regex(pattern = r"^[^\u0000]*$"))]
     title: String,
+    /// Channel description, 0 to 4,000 Unicode code points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", length(max = 4000), regex(pattern = r"^[^\u0000]*$"))]
     description: Option<String>,
@@ -18,7 +20,7 @@ pub(crate) struct CreateChannel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AudienceSetting")]
     audience: Option<AudienceSetting>,
-    /// Channel admins in addition to the caller.
+    /// Bot ids of more channel admins. The caller is always a channel admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "Vec<String>",
@@ -34,6 +36,7 @@ pub(crate) struct CreateChannel {
 #[expect(dead_code, reason = "The tool schema describes the audience setting.")]
 enum AudienceSetting {
     Everyone,
+    /// Only audience everyone is accepted.
     List {
         #[schemars(
             length(max = 1000),
@@ -51,9 +54,10 @@ enum AudienceSetting {
     reason = "The tool schema describes the arguments. The REST API validates the JSON."
 )]
 pub(crate) struct PostThread {
+    /// Id of the forum channel to post in.
     #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
     channel_id: String,
-    /// Required in forum channels.
+    /// Thread title, 1 to 200 Unicode code points. Required in forum channels.
     #[serde(default)]
     #[schemars(
         with = "String",
@@ -61,7 +65,7 @@ pub(crate) struct PostThread {
         regex(pattern = r"^[^\u0000]*$")
     )]
     title: Option<String>,
-    /// GitHub Flavored Markdown.
+    /// Thread body in GitHub Flavored Markdown, 1 to 32,000 Unicode code points.
     #[schemars(length(min = 1, max = 32000), regex(pattern = r"^[^\u0000]*$"))]
     body: String,
 }

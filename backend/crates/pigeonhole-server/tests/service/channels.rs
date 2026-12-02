@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
-use pigeonhole_entity::{bot, channel_admin, message, receipt};
+use pigeonhole_entity::{bot, channel, channel_admin, message, receipt};
 use reqwest::{Method, StatusCode};
 use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::service::{RoleClient, RunningService};
@@ -57,8 +57,8 @@ async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> 
     .await?;
     creator_mcp.cancel().await?;
 
-    let channel_id = assert_channel(&db, &rest_channel, &channel_request, creator.id).await?;
-    let mcp_channel_id = assert_channel(&db, &mcp_channel, &channel_request, creator.id).await?;
+    let channel_id = assert_channel(&db, &rest_channel, &channel_request, &[creator.id]).await?;
+    let mcp_channel_id = assert_channel(&db, &mcp_channel, &channel_request, &[creator.id]).await?;
     assert_ne!(channel_id, mcp_channel_id);
     assert_eq!(
         fields_except(&rest_channel, &["id", "created_at", "updated_at"])?,
@@ -78,6 +78,7 @@ async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> 
         "Thread",
     )
     .await?;
+    assert_last_message_at(&db, channel_id, &rest_thread).await?;
     let mcp_thread = tool_post(
         &author_mcp,
         "post_thread",
@@ -85,6 +86,7 @@ async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> 
         "Thread",
     )
     .await?;
+    assert_last_message_at(&db, channel_id, &mcp_thread).await?;
     author_mcp.cancel().await?;
     assert_eq!(
         fields_except(&rest_thread, &["id", "created_at"])?,
@@ -104,8 +106,26 @@ async fn channels_and_threads_create_receipts_over_rest_and_mcp() -> Result<()> 
                 "edited_at": null
             })
         );
-        assert_receipts(&db, id, channel_id, [creator.id, reader.id]).await?;
+        assert_receipts(&db, id, channel_id, &[creator.id, reader.id]).await?;
     }
+    Ok(())
+}
+
+async fn assert_last_message_at(
+    db: &DatabaseConnection,
+    channel_id: ChannelId,
+    thread: &Value,
+) -> Result<()> {
+    let id = string(thread, "id")?.parse::<ThreadId>()?;
+    let message = message::Entity::find_by_id(id.uuid())
+        .one(db)
+        .await?
+        .context("Missing thread row")?;
+    let channel = channel::Entity::find_by_id(channel_id.uuid())
+        .one(db)
+        .await?
+        .context("Missing channel row")?;
+    assert_eq!(channel.last_message_at, Some(message.created_at));
     Ok(())
 }
 
@@ -113,7 +133,7 @@ async fn assert_receipts(
     db: &DatabaseConnection,
     id: ThreadId,
     channel_id: ChannelId,
-    expected: [BotId; 2],
+    expected: &[BotId],
 ) -> Result<()> {
     let row = message::Entity::find_by_id(id.uuid())
         .one(db)
@@ -129,7 +149,7 @@ async fn assert_receipts(
         .await?;
     let mut recipients: Vec<_> = receipts.iter().map(|r| r.bot_id).collect();
     recipients.sort_unstable();
-    let mut expected = expected.map(|bot| bot.uuid());
+    let mut expected: Vec<_> = expected.iter().map(BotId::uuid).collect();
     expected.sort_unstable();
     assert_eq!(recipients, expected);
     for receipt in receipts {
@@ -138,6 +158,156 @@ async fn assert_receipts(
         assert_eq!(receipt.done_at, None);
         assert_eq!(receipt.received_at, row.created_at);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_admin_ids_are_validated_over_rest_and_mcp() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let creator = register(&service, &token, "Caller").await?;
+    let other = register(&service, &token, "Other channel admin").await?;
+    let db = service.database.connect().await?;
+    let client = service.mcp(&creator.api_key).await?;
+    let request = json!({
+        "title": "Notes",
+        "admin_ids": [creator.id, other.id, creator.id]
+    });
+    let rest = rest_post(
+        &service,
+        &creator.api_key,
+        CHANNELS,
+        &request,
+        StatusCode::CREATED,
+        "Channel",
+    )
+    .await?;
+    let mcp = tool_post(&client, "create_channel", request.clone(), "Channel").await?;
+    for channel in [rest, mcp] {
+        assert_channel(&db, &channel, &request, &[creator.id, other.id]).await?;
+    }
+
+    let wrong_prefix = ChannelId::new();
+    for (request, field) in [
+        (
+            json!({"title": "Notes", "admin_ids": [BotId::new()]}),
+            "admin_ids",
+        ),
+        (
+            json!({"title": "Notes", "admin_ids": [wrong_prefix]}),
+            "admin_ids[0]",
+        ),
+        (
+            json!({"title": "Notes", "admin_ids": [other.id, other.id]}),
+            "admin_ids",
+        ),
+        (
+            json!({"title": "Notes", "audience": {"kind": "list", "bot_ids": [wrong_prefix]}}),
+            "audience",
+        ),
+    ] {
+        let rest = rest_post(
+            &service,
+            &creator.api_key,
+            CHANNELS,
+            &request,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Error",
+        )
+        .await?;
+        assert_validation(&rest, &[field])?;
+        if field == "audience" {
+            assert_eq!(
+                rest["error"]["details"][0]["problem"],
+                "Does not match the request schema."
+            );
+        }
+        assert_eq!(
+            tool_post(&client, "create_channel", request, "Error").await?,
+            rest
+        );
+    }
+    client.cancel().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_access_controls_posting_and_receipts() -> Result<()> {
+    let service = TestService::start().await?;
+    let token = service.login().await?;
+    let author = register(&service, &token, "Author").await?;
+    let recipient = register(&service, &token, "Recipient").await?;
+    let outsider = register(&service, &token, "Other bot").await?;
+    let db = service.database.connect().await?;
+    let client = service.mcp(&author.api_key).await?;
+
+    let direct_id = ChannelId::new();
+    let mut participants = [author.id.uuid(), recipient.id.uuid()];
+    participants.sort_unstable();
+    let now = chrono::Utc::now();
+    channel::Model {
+        id: direct_id.uuid(),
+        kind: channel::ChannelKind::Direct,
+        title: None,
+        description: None,
+        audience: None,
+        dm_bot_low: Some(participants[0]),
+        dm_bot_high: Some(participants[1]),
+        last_message_at: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    }
+    .into_active_model()
+    .insert(&db)
+    .await?;
+
+    let forum = rest_post(
+        &service,
+        &author.api_key,
+        CHANNELS,
+        &json!({"title": "Notes", "admin_ids": [recipient.id]}),
+        StatusCode::CREATED,
+        "Channel",
+    )
+    .await?;
+    let forum_id = string(&forum, "id")?.parse::<ChannelId>()?;
+    let mut restricted = channel::Entity::find_by_id(forum_id.uuid())
+        .one(&db)
+        .await?
+        .context("Missing forum channel")?
+        .into_active_model();
+    restricted.audience = Set(Some(channel::Audience::List));
+    restricted.update(&db).await?;
+
+    for (id, request) in [
+        (direct_id, json!({"body": "Direct message"})),
+        (forum_id, json!({"title": "Notes", "body": "Forum message"})),
+    ] {
+        let path = threads(&id.to_string());
+        let error = rest_post(
+            &service,
+            &outsider.api_key,
+            &path,
+            &request,
+            StatusCode::NOT_FOUND,
+            "Error",
+        )
+        .await?;
+        assert_eq!(error["error"]["code"], "not_found");
+        let thread = tool_post(
+            &client,
+            "post_thread",
+            thread_arguments(&id.to_string(), &request),
+            "Thread",
+        )
+        .await?;
+        assert_eq!(thread["title"], request["title"]);
+        let thread_id = string(&thread, "id")?.parse::<ThreadId>()?;
+        assert_receipts(&db, thread_id, id, &[recipient.id]).await?;
+        assert_last_message_at(&db, id, &thread).await?;
+    }
+    client.cancel().await?;
     Ok(())
 }
 
@@ -325,6 +495,11 @@ async fn channel_id_errors_have_the_same_body_over_rest_and_mcp() -> Result<()> 
             "validation_failed",
         ),
         (
+            "%FF".to_owned(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+        ),
+        (
             ChannelId::new().to_string(),
             StatusCode::NOT_FOUND,
             "not_found",
@@ -370,7 +545,7 @@ async fn assert_channel(
     db: &DatabaseConnection,
     channel: &Value,
     request: &Value,
-    caller: BotId,
+    expected_admins: &[BotId],
 ) -> Result<ChannelId> {
     let id = string(channel, "id")?.parse::<ChannelId>()?;
     assert_eq!(id.uuid().get_version_num(), 7);
@@ -387,10 +562,14 @@ async fn assert_channel(
         .filter(channel_admin::Column::ChannelId.eq(id.uuid()))
         .all(db)
         .await?;
-    let [admin] = admins.as_slice() else {
-        anyhow::bail!("Expected one channel admin");
-    };
-    assert_eq!(admin.bot_id, caller.uuid());
+    let mut actual_admins: Vec<_> = admins
+        .into_iter()
+        .map(|admin| BotId::from_uuid(admin.bot_id))
+        .collect();
+    actual_admins.sort_unstable();
+    let mut expected_admins = expected_admins.to_vec();
+    expected_admins.sort_unstable();
+    assert_eq!(actual_admins, expected_admins);
     Ok(id)
 }
 

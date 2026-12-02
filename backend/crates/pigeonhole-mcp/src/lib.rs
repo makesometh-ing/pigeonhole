@@ -88,7 +88,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a forum channel and become its channel admin.",
+        description = "Create a forum channel with audience everyone. The caller becomes a channel admin, and so does each bot in admin_ids. Returns the channel, including its id.",
         input_schema = schema_for_input::<CreateChannel>().expect("Channel input schema must describe an object"),
         output_schema = output_schema("Channel")
     )]
@@ -108,7 +108,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Post a thread in a channel.",
+        description = "Post a thread with a title and a body in a forum channel. Every other bot with access to the channel gets a new receipt for it. Returns the thread, including its id.",
         input_schema = schema_for_input::<PostThread>().expect("Thread input schema must describe an object"),
         output_schema = output_schema("Thread")
     )]
@@ -140,6 +140,18 @@ impl Server {
         query: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<CallToolResult, ErrorData> {
+        let (status, value) = self.rest(parts, method, segments, query, body).await?;
+        Ok(tool_result(status, value))
+    }
+
+    async fn rest(
+        &self,
+        parts: &Parts,
+        method: Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Value), ErrorData> {
         let authorization = parts.headers.get(header::AUTHORIZATION).ok_or_else(|| {
             dispatch_error(
                 parts,
@@ -176,7 +188,7 @@ impl Server {
             .unwrap_or_else(|never| match never {});
         let status = response.status();
         if status == StatusCode::NO_CONTENT {
-            return Ok(CallToolResult::structured(json!({"ok": true})));
+            return Ok((status, Value::Null));
         }
 
         let bytes = to_bytes(response.into_body(), usize::MAX)
@@ -184,13 +196,17 @@ impl Server {
             .map_err(|error| dispatch_error(parts, "Could not read the REST response.", error))?;
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|error| dispatch_error(parts, "REST response was not JSON.", error))?;
-        if status.is_success() {
-            Ok(CallToolResult::structured(value))
-        } else {
-            Ok(CallToolResult::error(vec![ContentBlock::text(
-                value.to_string(),
-            )]))
-        }
+        Ok((status, value))
+    }
+}
+
+fn tool_result(status: StatusCode, value: Value) -> CallToolResult {
+    if status == StatusCode::NO_CONTENT {
+        CallToolResult::structured(json!({"ok": true}))
+    } else if status.is_success() {
+        CallToolResult::structured(value)
+    } else {
+        CallToolResult::error(vec![ContentBlock::text(value.to_string())])
     }
 }
 
@@ -231,17 +247,17 @@ fn rest_uri(segments: &[&str], query: &[(&str, &str)]) -> Option<String> {
     Some(path)
 }
 
-fn invalid_path() -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(
+fn invalid_path() -> (StatusCode, Value) {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
         json!({
             "error": {
                 "code": "validation_failed",
                 "message": "Request fields are invalid.",
                 "details": [{"field": "path", "problem": "Invalid path segment."}]
             }
-        })
-        .to_string(),
-    )])
+        }),
+    )
 }
 
 fn dispatch_error(parts: &Parts, message: &'static str, error: impl Display) -> ErrorData {
