@@ -1,5 +1,7 @@
 //! Channel reads, forum channel creation, and access checks.
 
+pub(crate) mod manage;
+
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -263,14 +265,32 @@ pub(crate) async fn require_access(
     channel_id: ChannelId,
     caller: BotId,
     request_id: &RequestId,
-) -> Result<(), ApiError> {
+) -> Result<channel::Model, ApiError> {
     accessible_channels(caller)
         .filter(channel::Column::Id.eq(channel_id.uuid()))
         .one(db)
         .await
         .map_err(|error| ApiError::internal(request_id, error))?
+        .ok_or_else(ApiError::channel_not_found)
+}
+
+/// Locks a live channel before checking the caller's access.
+pub(crate) async fn lock_with_access(
+    transaction: &DatabaseTransaction,
+    id: ChannelId,
+    caller: BotId,
+    lock: LockType,
+    request_id: &RequestId,
+) -> Result<channel::Model, ApiError> {
+    let row = channel::Entity::find_by_id(id.uuid())
+        .filter(channel::Column::DeletedAt.is_null())
+        .lock(lock)
+        .one(transaction)
+        .await
+        .map_err(|error| ApiError::internal(request_id, error))?
         .ok_or_else(ApiError::channel_not_found)?;
-    Ok(())
+    require_access(transaction, id, caller, request_id).await?;
+    Ok(row)
 }
 
 /// Locks the channel for a message write and checks the caller's access.
@@ -280,15 +300,14 @@ pub(crate) async fn lock_for_message_write(
     caller: BotId,
     request_id: &RequestId,
 ) -> Result<channel::Model, ApiError> {
-    let row = channel::Entity::find_by_id(channel_id.uuid())
-        .filter(channel::Column::DeletedAt.is_null())
-        .lock(LockType::NoKeyUpdate)
-        .one(transaction)
-        .await
-        .map_err(|error| ApiError::internal(request_id, error))?
-        .ok_or_else(ApiError::channel_not_found)?;
-    require_access(transaction, channel_id, caller, request_id).await?;
-    Ok(row)
+    lock_with_access(
+        transaction,
+        channel_id,
+        caller,
+        LockType::NoKeyUpdate,
+        request_id,
+    )
+    .await
 }
 
 pub(crate) fn accessible_channels(caller: BotId) -> Select<channel::Entity> {

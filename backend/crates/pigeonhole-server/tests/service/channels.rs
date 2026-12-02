@@ -1,5 +1,8 @@
 //! Forum channel creation, thread posting, and receipts over REST and MCP.
 
+#[path = "channels/manage.rs"]
+mod manage;
+
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{bot, channel, channel_admin, message, receipt};

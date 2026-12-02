@@ -30,7 +30,10 @@ use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use crate::channel::{CreateChannel, GetChannel, ListChannels, OpenDm, PostThread, SendDm};
+use crate::channel::{
+    ChangeChannelAdmin, CreateChannel, DeleteChannel, EditChannel, GetChannel, ListChannelAdmins,
+    ListChannels, OpenDm, PostThread, SendDm,
+};
 use crate::inbox::{ListInbox, MarkDone};
 use crate::message::{
     EditReply, EditThread, ListReplies, ListThreads, PostReply, ReplyPath, ThreadPath,
@@ -205,6 +208,102 @@ impl Server {
             &["channels"],
             &[],
             Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Change the title or description of a forum channel. The caller must be a channel admin. Returns the updated channel.",
+        input_schema = schema_for_input::<EditChannel>().expect("Channel edit input schema must describe an object"),
+        output_schema = output_schema("Channel")
+    )]
+    async fn edit_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = arguments.remove("channel_id");
+        let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.dispatch(
+            &parts,
+            Method::PATCH,
+            &["channels", id],
+            &[],
+            Some(Value::Object(arguments)),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Delete a forum channel and all its messages. The messages are removed from every inbox. The caller must be a channel admin. Returns {\"ok\": true}.",
+        input_schema = schema_for_input::<DeleteChannel>().expect("Channel delete input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn delete_channel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch(&parts, Method::DELETE, &["channels", id], &[], None)
+            .await
+    }
+
+    #[tool(
+        description = "List channel admins in order added. The caller must have access to the forum channel. Returns a page of channel admins and next_cursor, which is null on the last page.",
+        input_schema = schema_for_input::<ListChannelAdmins>().expect("Channel admin list input schema must describe an object"),
+        output_schema = output_schema("ChannelAdminPage")
+    )]
+    async fn list_channel_admins(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let id = argument_id(&arguments, "channel_id");
+        self.dispatch_list(&parts, &["channels", id, "admins"], &arguments, &[])
+            .await
+    }
+
+    #[tool(
+        description = "Add a registered bot as a channel admin of a forum channel. The caller must be a channel admin. Returns the channel admin with its bot and added_at. If the bot already has the role, returns the existing channel admin with its original added_at. Fails with not_found if the bot id is unknown.",
+        input_schema = schema_for_input::<ChangeChannelAdmin>().expect("Channel admin input schema must describe an object"),
+        output_schema = output_schema("ChannelAdmin")
+    )]
+    async fn add_channel_admin(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let channel_id = argument_id(&arguments, "channel_id");
+        let bot_id = argument_id(&arguments, "bot_id");
+        self.dispatch(
+            &parts,
+            Method::PUT,
+            &["channels", channel_id, "admins", bot_id],
+            &[],
+            None,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Remove the channel admin role of a bot from a forum channel. The caller must be a channel admin and can remove itself. The last-admin rule applies. Fails with last_admin if the removal would leave the forum channel with no channel admin. Fails with not_found if the bot has no channel admin role in the channel. If the bot then has no access to the channel, the channel's messages are removed from its inbox. Returns {\"ok\": true}.",
+        input_schema = schema_for_input::<ChangeChannelAdmin>().expect("Channel admin input schema must describe an object"),
+        output_schema = output_schema("Ack")
+    )]
+    async fn remove_channel_admin(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(arguments): Parameters<JsonObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let channel_id = argument_id(&arguments, "channel_id");
+        let bot_id = argument_id(&arguments, "bot_id");
+        self.dispatch(
+            &parts,
+            Method::DELETE,
+            &["channels", channel_id, "admins", bot_id],
+            &[],
+            None,
         )
         .await
     }

@@ -106,6 +106,8 @@ async fn connection_path_requires_two_bot_ids() -> Result<()> {
             format!("{BOTS}/{bot_id}/connections/{channel_id}"),
             "other_bot_id",
         ),
+        (format!("{BOTS}/%FF/connections/{bot_id}"), "bot_id"),
+        (format!("{BOTS}/{bot_id}/connections/%FF"), "other_bot_id"),
     ] {
         for method in [Method::PUT, Method::DELETE] {
             let response = service

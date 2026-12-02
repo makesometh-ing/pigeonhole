@@ -3,6 +3,8 @@
 use std::str::FromStr;
 
 use axum::Json;
+use axum::extract::path::ErrorKind;
+use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::request::Parts;
 use pigeonhole_domain::{BotId, ChannelId, ReplyId, ThreadId};
@@ -79,15 +81,37 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiPath<(BotId, BotId)> {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Path((bot_id, other_bot_id)) =
-            Path::<(String, String)>::from_request_parts(parts, state)
-                .await
-                .map_err(|_error| invalid_path_id("path"))?;
-        Ok(Self((
-            parse_id(&bot_id, BotId::FIELD)?,
-            parse_id(&other_bot_id, "other_bot_id")?,
-        )))
+        path_ids(parts, state, "other_bot_id").await.map(Self)
     }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ApiPath<(ChannelId, BotId)> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        path_ids(parts, state, BotId::FIELD).await.map(Self)
+    }
+}
+
+async fn path_ids<A: PathId, B: PathId, S: Send + Sync>(
+    parts: &mut Parts,
+    state: &S,
+    second_field: &str,
+) -> Result<(A, B), ApiError> {
+    let Path((first, second)) = Path::<(String, String)>::from_request_parts(parts, state)
+        .await
+        .map_err(|error| {
+            if let PathRejection::FailedToDeserializePathParams(error) = error
+                && let ErrorKind::InvalidUtf8InPathParam { key, .. } = error.kind()
+            {
+                return invalid_path_id(key);
+            }
+            invalid_path_id("path")
+        })?;
+    Ok((
+        parse_id(&first, A::FIELD)?,
+        parse_id(&second, second_field)?,
+    ))
 }
 
 fn parse_id<T: PathId>(value: &str, field: &str) -> Result<T, ApiError> {

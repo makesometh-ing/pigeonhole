@@ -9,6 +9,7 @@ use std::num::NonZeroU16;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use pigeonhole_domain::ChannelId;
 use serde::Serialize;
 use thiserror::Error;
 use tower_http::request_id::RequestId;
@@ -66,6 +67,38 @@ impl ApiError {
 
     pub(crate) fn channel_not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Channel not found.")
+    }
+
+    pub(crate) fn channel_admin_required() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "The caller must be a channel admin.",
+        )
+    }
+
+    pub(crate) fn direct_channel() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "direct_channel",
+            "The channel must be a forum channel.",
+        )
+    }
+
+    pub(crate) fn last_admin(id: ChannelId) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "last_admin",
+            format!("Channel {id} must have at least one channel admin."),
+        )
+    }
+
+    pub(crate) fn channel_admin_not_found() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Channel admin not found.",
+        )
     }
 
     pub(crate) fn thread_not_found() -> Self {

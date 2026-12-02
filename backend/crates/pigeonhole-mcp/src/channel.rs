@@ -46,6 +46,69 @@ pub(crate) struct GetChannel {
 
 #[derive(JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the channel id.")]
+pub(crate) struct DeleteChannel {
+    /// Id of the forum channel to delete.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = serde_json::json!([
+    {"required": ["title"]},
+    {"required": ["description"]}
+])))]
+#[expect(
+    dead_code,
+    reason = "The REST API validates the channel id and changes."
+)]
+pub(crate) struct EditChannel {
+    /// Id of the forum channel to edit.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+    /// New channel title, 1 to 200 Unicode code points. Omit it to keep the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        with = "String",
+        length(min = 1, max = 200),
+        regex(pattern = r"^[^\u0000]*$")
+    )]
+    title: Option<String>,
+    /// New description, 0 to 4,000 Unicode code points. Use null to clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 4000), regex(pattern = r"^[^\u0000]*$"))]
+    description: Option<String>,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "The REST API validates the channel id and page.")]
+pub(crate) struct ListChannelAdmins {
+    /// Id of the forum channel.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "The REST API validates the channel id and bot id."
+)]
+pub(crate) struct ChangeChannelAdmin {
+    /// Id of the forum channel.
+    #[schemars(regex(pattern = "^channel_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    channel_id: String,
+    /// Id of the registered bot whose channel admin role to change.
+    #[schemars(regex(pattern = "^bot_[0-7][0-9a-hjkmnp-tv-z]{25}$"))]
+    bot_id: String,
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[expect(
     dead_code,
     reason = "The tool schema describes the arguments. The REST API validates the JSON."
