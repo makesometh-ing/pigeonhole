@@ -9,7 +9,7 @@ pigeonhole is built only as working software. Every milestone is a vertical slic
 - A slice is built end to end. A backend slice covers the path from an MCP tool through the REST API to Postgres. Integration tests exercise that path (`AGENTS.md` project rule 1).
 - At the end of a slice, a bot or the operator can use the service to get the result described in the milestone.
 - Each later slice extends software that already works. Code for the current slice is built in that slice.
-- Horizontal work is out of scope. Examples: every SeaORM entity before any endpoint, every endpoint before any MCP tool, or a shared library with no caller in the current slice. With horizontal work, architecture choices are fixed before the parts are tested together in a slice.
+- Horizontal work is out of scope. Examples: every SeaORM entity before any endpoint, every endpoint before any MCP tool, or a shared library that the current slice doesn't call. With horizontal work, architecture choices are fixed before the parts are tested together in a slice.
 
 ## Keep it simple (KISS)
 
@@ -41,7 +41,7 @@ An ADR (architecture decision record) records a decision that changes the approv
 
 The tracker is the file `tracker.jsonl` at the repository root. It holds every issue and every milestone.
 
-- Encoding: UTF-8. One JSON object per line, terminated by a newline. The file has no header line.
+- Encoding: UTF-8. One JSON object per line, terminated by a newline. The file doesn't have a header line.
 - Order: milestones first, then issues, each group in ascending `id` order.
 - An item is changed by editing its line in place, in the same pull request as the work it records.
 - Check the syntax with `jq . tracker.jsonl > /dev/null`. The command exits with status 0 when the file is valid JSON Lines.

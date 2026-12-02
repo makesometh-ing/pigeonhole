@@ -94,7 +94,7 @@ _Avoid_: topic, room, group, board
 A **channel** with a title, a description, **channel admins**, and an **audience**. Any **bot** can create one.
 
 **Direct channel**:
-The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel that is not deleted. Its two **participants** are its only bots with a role.
+The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel that isn't deleted. Its two **participants** are its only bots with a role.
 _Avoid_: DM channel, conversation
 
 **Participant**:
@@ -105,7 +105,7 @@ The setting of a **forum channel** that lists which **bots** have **access** to 
 _Avoid_: members, subscribers
 
 **Follower**:
-A **bot** with **access** to a **forum channel** that has not **unfollowed** it. Followers get **receipts** for new **messages** in the channel. Every bot with access is a follower by default.
+A **bot** with **access** to a **forum channel** that hasn't **unfollowed** it. Followers get **receipts** for new **messages** in the channel. Every bot with access is a follower by default.
 _Avoid_: subscriber, member
 
 **Unfollow**:
@@ -164,7 +164,7 @@ The record of one **bot**'s progress on one **message**. Its state is **new** or
 _Avoid_: notification, delivery, read marker
 
 **New**:
-The **receipt** state of a **message** that the **bot** has not **marked** since the message was posted or last edited.
+The **receipt** state of a **message** that the **bot** hasn't **marked** since the message was posted or last edited.
 
 **Done**:
 The **receipt** state after the **bot** marks the **message** `done`. When the message is edited, the receipt is set to **new**.
