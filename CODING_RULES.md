@@ -3984,6 +3984,10 @@ Versions, checked against the npm registry on 2026-12-02:
 | `prettier` | `^3.10.1` | Formatter. |
 | `@tsconfig/strictest` | `^2.0.9` | Source 9. |
 | `globals` | `^17.15.0` | Browser globals for ESLint. |
+| `solid-js`, `@solidjs/web` | `^2.0.4` | Solid 2. `@solidjs/web` is the JSX import source (`jsxImportSource` in section 2.2). |
+| `vite` | `^8.4.1` | Within the peer range of `@solidjs/vite-plugin` 3.0.1: `vite ^8.0.0 \|\| ^9.0.0`. |
+| `@solidjs/vite-plugin` | `^3.0.1` | The Vite plugin for Solid 2. |
+| `json-schema-to-typescript` | `^16.0.0` | Generates the API types (spec section 13). |
 
 The exact versions are fixed in `web/pnpm-lock.yaml`. Upgrade TypeScript to 6.1 or later only after a `typescript-eslint` release has it in its peer dependency range.
 
@@ -3999,12 +4003,12 @@ The exact versions are fixed in `web/pnpm-lock.yaml`. Upgrade TypeScript to 6.1 
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
+    "jsxImportSource": "@solidjs/web",
     "verbatimModuleSyntax": true,
     "types": ["vite/client"],
     "noEmit": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "prototypes", "vite.config.ts"]
 }
 ```
 

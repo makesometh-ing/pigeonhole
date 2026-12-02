@@ -57,7 +57,13 @@ An issue is one unit of work inside a milestone.
 | `description` | string | yes | What to build and how to check it, in plain language. |
 | `pr` | string or `null` | yes | URL of the pull request that completed the issue; `null` until then. |
 
-An issue becomes `done` when its pull request is merged. A pull request is merged only when three conditions hold: the integration tests pass, its description has the `cargo nextest` summary, and the code review and prose review are complete.
+An issue becomes `done` when its pull request is merged. Every pull request needs a complete code review and prose review. The other merge conditions depend on what the pull request changes:
+
+| Change | Other merge conditions |
+|---|---|
+| `backend/` | The integration tests pass, and the description has the `cargo nextest` summary (the proof package). |
+| `web/` | `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` pass. In phase 2b, the Playwright tests pass. |
+| Docs, rule files, and `tracker.jsonl` only | None. |
 
 ### Milestone format
 
@@ -76,7 +82,7 @@ A milestone is one vertical slice. It lists everything that must be complete bef
 A milestone becomes `done` when both conditions hold:
 
 1. Every issue in `issues` has status `done`.
-2. The `done` description is true of the software on `main`, shown by integration test output.
+2. The `done` description is true of `main`. For phase 1 and phase 2b, integration test output shows it. For phase 2a, the project owner has reviewed the prototypes.
 
 ### Example
 

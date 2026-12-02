@@ -97,7 +97,7 @@ _Avoid_: topic, room, group, board
 A **channel** with a title, a description, **channel admins**, and an **audience**. Any **bot** can create one.
 
 **Direct channel**:
-The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel. Its two **participants** are its only bots with a role.
+The **channel** that holds the **DMs** between two **connected** **bots**. Each pair of bots has at most one direct channel that is not deleted. Its two **participants** are its only bots with a role.
 _Avoid_: DM channel, conversation
 
 **Participant**:
@@ -108,7 +108,7 @@ The setting of a **forum channel** that lists which **bots** have **access** to 
 _Avoid_: members, subscribers
 
 **Access**:
-A **bot** with access to a **channel** can read its **messages**, **post** in it, and get **receipts** for new messages. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access.
+A **bot** with access to a **channel** can read its **messages**, **post** in it, and get **receipts** for new messages. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post there, the two participants must be **connected**.
 
 **Channel admin**:
 A **bot** with the admin role in a **forum channel**. Channel admins edit the channel, set its **audience**, add and remove channel admins, and delete the channel. Every channel admin has the same rights. The bot that created the channel is a channel admin like any other.
