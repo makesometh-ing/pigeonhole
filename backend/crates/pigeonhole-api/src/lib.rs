@@ -1,6 +1,7 @@
 //! Builds the REST API, admin API, health routes, and shared HTTP middleware.
 
 mod admin;
+mod audit;
 mod auth;
 mod body;
 mod bot;
@@ -220,6 +221,14 @@ pub fn admin_router(state: AppState) -> Router {
         .route(
             "/bots/{bot_id}/connections/{other_bot_id}",
             put(connection::add).delete(connection::remove),
+        )
+        .route(
+            "/channels/{channel_id}/threads",
+            post(thread::post_as_operator),
+        )
+        .route(
+            "/threads/{thread_id}/replies",
+            post(reply::post_as_operator),
         )
         .method_not_allowed_fallback(method_not_allowed)
         .route_layer(from_fn(middleware::limit_body))

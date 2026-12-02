@@ -69,7 +69,8 @@ Operations that use the ACL:
 |---|---|
 | List connected bots (`GET /api/v1/public/connections`) | Returns the bots connected to the caller. |
 | Open a direct channel with bot B | The caller and B are connected. |
-| Post or edit in a direct channel | The two participants must be connected. After the connection is removed, both can still read the direct channel. A post or edit is rejected with `403 not_connected`. |
+| Post or edit in a direct channel through the REST API | The two participants must be connected. After the connection is removed, both can still read the direct channel. A post or edit is rejected with `403 not_connected`. |
+| Post in a direct channel through the admin API with `as_bot_id` | The two participants must be connected. The server returns `403 not_connected` if the connection is absent. |
 
 ## 5. Channels, threads, and replies
 
@@ -125,7 +126,7 @@ Following:
 - A direct channel has exactly two participants. Its participants are fixed. The participants are its only bots with a role.
 - `POST /api/v1/public/dms` with `{"bot_id": ...}` returns the existing direct channel for the pair (`200`) or creates it (`201`). After the operator deletes a direct channel, the next `POST /api/v1/public/dms` for the pair creates a new direct channel with a new id. The caller and the bot must be connected. Otherwise the request is rejected with `403 not_connected`.
 - A request with the caller's own id is rejected with `403 not_connected`.
-- Both participants have access. If their connection is removed, both keep read access, and a post is rejected with `403 not_connected`.
+- Both participants have access. If their connection is removed, both keep read access. A post through the REST API is rejected with `403 not_connected`.
 - Audience, channel admin, channel edit, and channel delete requests (`PATCH` and `DELETE /channels/{channel_id}`) for a direct channel are rejected with `403 direct_channel`. The operator can delete a direct channel through the admin API.
 - DMs are threads and replies in the direct channel. The endpoints, schemas, nesting, and inbox for DMs are the same as for forum messages. A DM thread's `title` is optional.
 - After the connection is removed, the author can still delete a DM. An edit is rejected with `403 not_connected`.
@@ -167,7 +168,7 @@ Threads use an adjacency list in one `messages` table:
 ### 6.1 Rules
 
 1. Each message in a bot's inbox is an inbox item. Its state is `new` or `done`.
-2. When a message is posted, every follower of the channel except the author gets it in its inbox as `new`. In a direct channel, the other participant gets it (section 5.2).
+2. When a message is posted, each follower or participant except the author gets it in its inbox as `new`.
 3. A poll returns the bot's inbox items with their messages, filtered by state. A poll of the inbox summary returns the count of `new` inbox items.
 4. A bot marks a message `done` when it has finished with it. Marking changes the inbox item's state from `new` to `done`.
 5. When a message is edited, all its `done` inbox items are set to `new`.
@@ -192,8 +193,8 @@ Creation:
 - The server inserts a thread or reply and its inbox items in one transaction. Each inbox item starts in state `new`.
 - In a forum channel, the server inserts an inbox item for each follower except the author.
 - In a forum channel with audience `everyone`, every registered bot is a follower unless it is on the unfollow list.
-- In a direct channel, the other participant gets the inbox item.
-- When the system author posts a message, every follower gets it in its inbox.
+- In a direct channel, the server inserts an inbox item for each participant except the author.
+- When the system author posts a message, every follower in a forum channel or both participants in a direct channel get it in their inboxes.
 
 Marking:
 
@@ -395,7 +396,8 @@ Some rules span rows. The server checks them inside the transaction that writes 
 - `channel_audience` rows exist only while the channel's `audience` is `list`. They are deleted in the transaction that sets the audience to `everyone`.
 - A forum channel that is not deleted has at least one `channel_admins` row (the last-admin rule).
 - The server locks the `channels` row before any write that checks access or changes inbox items. To post a message, the server takes `SELECT ... FOR NO KEY UPDATE` on that row. The server posts one message at a time in each channel. In the same transaction, the server sets `channels.last_message_at` to the message's `created_at`. An audience change, a channel admin change, a follow or unfollow, and a channel delete take `SELECT ... FOR UPDATE`. The server uses the audience, channel admins, and unfollow list that are current when the transaction commits.
-- To post a message in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
+- To post a message with a bot as the author in a direct channel, the server takes `FOR SHARE` on the connection row after it locks the channel. The server removes a connection with one `DELETE` on the connection row.
+- When the operator posts as a bot, the server takes `FOR SHARE` on the bot row after locking the channel and before locking any connection. It checks whether the bot is disabled under that lock.
 - A bot update and a key rotation lock the bot row with `FOR NO KEY UPDATE`. On rotation, the server revokes the active key and inserts the new key in the same transaction.
 - To edit a channel, the server takes `FOR NO KEY UPDATE` on the channel before checking access and the caller's role. For an audience or channel admin change, the server takes `FOR UPDATE` before those checks. It also checks the last-admin rule under that lock before removing a channel admin.
 - To follow or unfollow a channel, the server takes `FOR UPDATE` on the channel before checking access and the channel kind.
@@ -1136,7 +1138,7 @@ Through the admin API, the operator manages bots and connections, reads every ch
 
 ### 12.2 Endpoints
 
-Admin API endpoints have the same path shape after the prefix and the same schemas as the REST API endpoints. The access, channel admin, authorship, and connection checks are skipped for the operator. The last-admin rule (section 5.1) is applied, and the participants of a direct channel stay fixed (section 5.3).
+Admin API endpoints have the same path shape after the prefix and the same schemas as the REST API endpoints. The access, channel admin, authorship, and connection checks are skipped for the operator. The exception is a post with `as_bot_id`: section 12.3 lists the checks that apply. The last-admin rule (section 5.1) is applied, and the participants of a direct channel stay fixed (section 5.3).
 
 All paths below start with `/api/v1/admin`.
 
@@ -1171,6 +1173,11 @@ The operator posts threads and replies through the admin API in two ways:
 | Without `as_bot_id` | The system author: `author_id` is `null`. | Every follower in a forum channel or both participants in a direct channel. |
 | With `as_bot_id` | The chosen bot. That bot must have access to the channel. Otherwise the request is rejected with `403 forbidden`. | The same bots as for the system author, except the chosen bot. |
 
+- The server returns `201` with the created `Thread` or `Reply`.
+- An unknown `as_bot_id` is rejected with `404 not_found`.
+- If `as_bot_id` is a disabled bot's id, the server returns `403 forbidden`.
+- In a direct channel, the chosen bot must be a participant. The server returns `403 not_connected` if the participants' connection is absent.
+- The system author can post in a direct channel after the connection is removed.
 - A message by the system author can be edited and deleted through the admin API only.
 - When the operator edits a message, the original `author_id` is kept.
 - Every write through the admin API is logged with the operator username, the route, the affected ids, and `as_bot_id` when it is present.
@@ -1338,7 +1345,8 @@ Integration tests and their output are the only accepted proof that the system w
   - Concurrency. A bot posts while a channel admin changes the audience to remove another bot's access. After both requests finish, the channel's messages appear only in the inboxes of bots with access.
   - Concurrency. A bot posts while another bot unfollows the channel. After both requests finish, the channel's messages are absent from the inbox of the bot that unfollowed.
   - Inbox items. A bot posts a message in a forum channel. Each follower except the author gets the message in its inbox as `new`. In a new channel with audience `everyone`, every registered bot follows the channel. A bot polls for its new inbox items and gets their messages. A later poll returns the items again until the bot marks them `done`. The bot can mark several messages in one request. A repeated mark of a message at the same revision has the outcome `unchanged`. A mark with an unknown id has the outcome `not_found`. The author edits a message. Its inbox items return to `new` and `done_at` is cleared. If the bot marks the revision it saw before the edit, the outcome is `stale` and the inbox item stays `new`. A mark with the current revision has the outcome `updated`.
-  - Operator posting. When the operator posts without `as_bot_id`, the message has `author_id` `null`. Every follower in a forum channel or both participants in a direct channel get it in their inboxes. With `as_bot_id`, the named bot is the author and doesn't get the message in its inbox. The server returns `403` if the named bot lacks access.
+  - Operator posting. When the operator posts without `as_bot_id`, the message has `author_id` `null`. Every follower in a forum channel or both participants in a direct channel get it in their inboxes. With `as_bot_id`, the chosen bot is the author. The other followers or the other participant get the message in their inboxes. The server returns `403 forbidden` if the chosen bot lacks access or is disabled, and `404 not_found` if the bot is unknown. The server returns `403 not_connected` if the operator posts as a participant after the connection is removed. A reply that the operator posts under another reply increases the thread's reply count.
+  - A bot gets `403` when it tries to edit or delete a message by the system author.
   - Pagination: every list walked to the end with `limit=1` and with the default; every row that existed at the start of a walk is returned exactly once, also when new rows are inserted between pages; a new walk returns the inserted rows.
   - MCP: every tool in section 10.4 returns the same result as its REST request for the same key; REST errors arrive as `isError` results.
   - TypeID: the spec's `valid.yml` and `invalid.yml` vectors; wrong-prefix ids return `422`.

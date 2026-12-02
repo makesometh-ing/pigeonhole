@@ -738,7 +738,7 @@ async fn reply_rechecks_thread_and_channel_after_waiting_for_channel_lock() -> R
     let token = service.login().await?;
     let author = register(&service, &token, "Author").await?;
     let db = service.database.connect().await?;
-    for delete_channel in [false, true] {
+    for (as_operator, delete_channel) in [(false, false), (false, true), (true, true)] {
         let forum = forum(&service, &author).await?;
         let channel_id = string(&forum, "id")?;
         let root = thread(&service, &author, channel_id).await?;
@@ -768,12 +768,17 @@ async fn reply_rechecks_thread_and_channel_after_waiting_for_channel_lock() -> R
             .await?;
         }
         let blocker = backend_pid(&delete).await?;
-        let path = format!("{THREADS}/{thread_id}/replies");
+        let (prefix, key) = if as_operator {
+            ("/api/v1/admin/threads", token.as_str())
+        } else {
+            (THREADS, author.api_key.as_str())
+        };
+        let path = format!("{prefix}/{thread_id}/replies");
         let request = json!({"body": "While the thread is deleted"});
         let (error, ()) = tokio::try_join!(
             rest_post(
                 &service,
-                &author.api_key,
+                key,
                 &path,
                 &request,
                 StatusCode::NOT_FOUND,

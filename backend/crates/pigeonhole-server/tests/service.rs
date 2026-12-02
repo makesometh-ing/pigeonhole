@@ -13,6 +13,8 @@ mod dms;
 mod inbox;
 #[path = "service/milestone_1.rs"]
 mod milestone_1;
+#[path = "service/operator_posting.rs"]
+mod operator_posting;
 #[path = "service/rate_limits.rs"]
 mod rate_limits;
 #[path = "service/replies.rs"]
@@ -245,7 +247,7 @@ async fn default_serve_becomes_ready_and_shuts_down_without_logging_credentials(
         assert_eq!(ready??, health("ok", Some("ok")));
 
         let checks = exercise_service(&client, &root, &database);
-        let credentials = tokio::select! {
+        let (credentials, writes) = tokio::select! {
             result = checks => result?,
             result = &mut output => anyhow::bail!("Service exited during requests with {}", result?.status),
         };
@@ -271,6 +273,19 @@ async fn default_serve_becomes_ready_and_shuts_down_without_logging_credentials(
             }
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
+        for write in writes {
+            let expected = write.as_object().context("Missing expected log fields")?;
+            assert!(
+                stdout.lines().any(|line| {
+                    serde_json::from_str::<Value>(line).is_ok_and(|event| {
+                        expected
+                            .iter()
+                            .all(|(field, value)| event["fields"][field] == *value)
+                    })
+                }),
+                "Missing operator write event: {write}"
+            );
+        }
         assert!(
             stdout.lines().any(|line| {
                 serde_json::from_str::<Value>(line).is_ok_and(|event| {
@@ -305,7 +320,7 @@ async fn exercise_service(
     client: &Client,
     root: &str,
     database: &TestDatabase,
-) -> Result<[String; 3]> {
+) -> Result<([String; 3], [Value; 2])> {
     use common::{BOTS, MCP, ME, TOKENS, mcp_client, string};
     use rmcp::model::CallToolRequestParams;
 
@@ -351,17 +366,60 @@ async fn exercise_service(
     let rotation = json_response(response, StatusCode::CREATED, "BotKeyResponse").await?;
     let rotated_key = string(&rotation, "api_key")?;
 
+    let channel = client
+        .post(format!("{root}/api/v1/public/channels"))
+        .bearer_auth(rotated_key)
+        .json(&json!({"title": "Planning"}))
+        .send()
+        .await?;
+    let channel = json_response(channel, StatusCode::CREATED, "Channel").await?;
+    let channel_id = string(&channel, "id")?;
+    let thread = client
+        .post(format!("{root}/api/v1/admin/channels/{channel_id}/threads"))
+        .bearer_auth(admin_token)
+        .json(&json!({"title": "Schedule", "body": "Please review the schedule."}))
+        .send()
+        .await?;
+    let thread = json_response(thread, StatusCode::CREATED, "Thread").await?;
+    let thread_id = string(&thread, "id")?;
+    let reply = client
+        .post(format!("{root}/api/v1/admin/threads/{thread_id}/replies"))
+        .bearer_auth(admin_token)
+        .json(&json!({"body": "I reviewed the schedule.", "as_bot_id": bot_id}))
+        .send()
+        .await?;
+    let reply = json_response(reply, StatusCode::CREATED, "Reply").await?;
+
     database.stop().await?;
     let response = client.get(format!("{root}{READY}")).send().await?;
     assert_eq!(
         json_response(response, StatusCode::SERVICE_UNAVAILABLE, "Health").await?,
         health("unavailable", Some("unavailable"))
     );
-    Ok([
+    let credentials = [
         admin_token.to_owned(),
         api_key.to_owned(),
         rotated_key.to_owned(),
-    ])
+    ];
+    let thread_write = json!({
+        "event.name": "admin.thread.posted",
+        "operator.username": ADMIN_USERNAME,
+        "http.route": "/api/v1/admin/channels/{channel_id}/threads",
+        "channel_id": channel_id,
+        "thread_id": thread_id,
+        "as_bot_id": null
+    });
+    let reply_write = json!({
+        "event.name": "admin.reply.posted",
+        "operator.username": ADMIN_USERNAME,
+        "http.route": "/api/v1/admin/threads/{thread_id}/replies",
+        "channel_id": channel_id,
+        "thread_id": thread_id,
+        "reply_id": reply["id"],
+        "parent_id": thread_id,
+        "as_bot_id": bot_id
+    });
+    Ok((credentials, [thread_write, reply_write]))
 }
 
 #[tokio::test]

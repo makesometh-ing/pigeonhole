@@ -1,5 +1,5 @@
 use axum::Extension;
-use axum::extract::State;
+use axum::extract::{MatchedPath, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -14,12 +14,13 @@ use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::audit::{self, AffectedIds};
 use crate::body::{ApiJson, ApiPath, ApiQuery, present, text_error};
 use crate::bot::{Bot, optional_timestamp, timestamp};
 use crate::channel::{accessible_channels, require_access};
 use crate::error::ApiError;
 use crate::page::PageQuery;
-use crate::posting;
+use crate::posting::{self, Author};
 use crate::write::begin_write;
 
 #[derive(Deserialize)]
@@ -28,6 +29,16 @@ pub(crate) struct CreateThread {
     #[serde(default, deserialize_with = "present")]
     title: Option<String>,
     body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AdminCreateThread {
+    #[serde(default, deserialize_with = "present")]
+    title: Option<String>,
+    body: String,
+    #[serde(default, deserialize_with = "present")]
+    as_bot_id: Option<BotId>,
 }
 
 #[derive(Serialize)]
@@ -125,12 +136,71 @@ pub(crate) async fn post(
     ApiPath(channel_id): ApiPath<ChannelId>,
     ApiJson(request): ApiJson<CreateThread>,
 ) -> Result<Response, ApiError> {
+    let row = create(
+        channel_id,
+        Author::Caller(caller.id),
+        request,
+        &state,
+        &request_id,
+    )
+    .await?;
+    Ok(super::json(StatusCode::CREATED, Thread::from(row)))
+}
+
+pub(crate) async fn post_as_operator(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    route: MatchedPath,
+    ApiPath(channel_id): ApiPath<ChannelId>,
+    ApiJson(request): ApiJson<AdminCreateThread>,
+) -> Result<Response, ApiError> {
+    let AdminCreateThread {
+        title,
+        body,
+        as_bot_id,
+    } = request;
+    let request = CreateThread { title, body };
+    let row = create(
+        channel_id,
+        Author::Operator(as_bot_id),
+        request,
+        &state,
+        &request_id,
+    )
+    .await?;
+    let thread = Thread::from(row);
+    audit::write(
+        &state.operator,
+        route.as_str(),
+        AffectedIds::Thread {
+            channel_id,
+            thread_id: thread.id,
+        },
+        as_bot_id,
+    );
+    Ok(super::json(StatusCode::CREATED, thread))
+}
+
+async fn create(
+    channel_id: ChannelId,
+    author: Author,
+    request: CreateThread,
+    state: &AppState,
+    request_id: &RequestId,
+) -> Result<message::Model, ApiError> {
     request.validate()?;
 
     let transaction = begin_write(&state.db)
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
-    let channel = posting::lock_channel(&transaction, channel_id, caller.id, &request_id).await?;
+        .map_err(|error| ApiError::internal(request_id, error))?;
+    let channel = posting::lock_channel(
+        &transaction,
+        channel_id,
+        author,
+        request_id,
+        ApiError::channel_not_found,
+    )
+    .await?;
     if channel.kind == channel::ChannelKind::Forum && request.title.is_none() {
         return Err(ApiError::invalid_field(
             "title",
@@ -138,23 +208,23 @@ pub(crate) async fn post(
         ));
     }
 
-    let row = insert_thread(&transaction, channel_id, caller.id, request)
+    let row = insert_thread(&transaction, channel_id, author.id(), request)
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
+        .map_err(|error| ApiError::internal(request_id, error))?;
     transaction
         .commit()
         .await
-        .map_err(|error| ApiError::internal(&request_id, error))?;
-    Ok(super::json(StatusCode::CREATED, Thread::from(row)))
+        .map_err(|error| ApiError::internal(request_id, error))?;
+    Ok(row)
 }
 
 /// Inserts a thread and its inbox items.
 ///
-/// The caller must lock the channel and check access before inserting the thread.
+/// The caller must hold the channel lock until the transaction commits.
 async fn insert_thread(
     transaction: &DatabaseTransaction,
     channel_id: ChannelId,
-    author: BotId,
+    author: Option<BotId>,
     request: CreateThread,
 ) -> Result<message::Model, DbErr> {
     let id = ThreadId::from_uuid(Uuid::now_v7());
@@ -164,7 +234,7 @@ async fn insert_thread(
         channel_id: Set(channel_id.uuid()),
         thread_id: Set(id.uuid()),
         depth: Set(0),
-        author_id: Set(Some(author.uuid())),
+        author_id: Set(author.map(|id| id.uuid())),
         title: Set(request.title),
         body: Set(request.body),
         created_at: Set(Utc::now()),

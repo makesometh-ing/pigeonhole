@@ -17,7 +17,8 @@ const TOKEN_LIFETIME: TimeDelta = TimeDelta::hours(12);
 pub struct Operator(Arc<Credentials>);
 
 struct Credentials {
-    username: [u8; 32],
+    username: Box<str>,
+    username_hash: [u8; 32],
     password: [u8; 32],
     signer: Hmac<Sha256>,
 }
@@ -31,16 +32,21 @@ impl Operator {
     )]
     pub fn new(username: &str, password: &str, secret: &[u8]) -> Self {
         Self(Arc::new(Credentials {
-            username: Sha256::digest(username).into(),
+            username: username.into(),
+            username_hash: Sha256::digest(username).into(),
             password: Sha256::digest(password).into(),
             signer: Hmac::new_from_slice(secret).expect("HMAC-SHA256 accepts keys of any length"),
         }))
     }
 
+    pub(crate) fn username(&self) -> &str {
+        &self.0.username
+    }
+
     pub(crate) fn matches(&self, username: &str, password: &str) -> bool {
         let username = Sha256::digest(username);
         let password = Sha256::digest(password);
-        bool::from(self.0.username.ct_eq(&username) & self.0.password.ct_eq(&password))
+        bool::from(self.0.username_hash.ct_eq(&username) & self.0.password.ct_eq(&password))
     }
 
     pub(crate) fn issue_token(&self, now: DateTime<Utc>) -> (String, DateTime<Utc>) {

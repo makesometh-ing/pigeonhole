@@ -118,9 +118,14 @@ async fn edit(
     let internal = |error| ApiError::internal(request_id, error);
     let transaction = begin_write(&state.db).await.map_err(internal)?;
     let channel_id = message_channel(&transaction, id, request_id).await?;
-    posting::lock_channel(&transaction, channel_id, caller, request_id)
-        .await
-        .map_err(|error| channel_write_error(id, error))?;
+    posting::lock_channel(
+        &transaction,
+        channel_id,
+        posting::Author::Caller(caller),
+        request_id,
+        || not_found(id),
+    )
+    .await?;
     let row = live_message(id)
         .lock(LockType::NoKeyUpdate)
         .one(&transaction)

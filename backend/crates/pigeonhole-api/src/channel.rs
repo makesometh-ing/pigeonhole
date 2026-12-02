@@ -302,15 +302,24 @@ pub(crate) async fn lock_with_access(
     lock: LockType,
     request_id: &RequestId,
 ) -> Result<channel::Model, ApiError> {
-    let row = channel::Entity::find_by_id(id.uuid())
+    let row = lock_live(transaction, id, lock, request_id).await?;
+    require_access(transaction, id, caller, request_id).await?;
+    Ok(row)
+}
+
+pub(crate) async fn lock_live(
+    transaction: &DatabaseTransaction,
+    id: ChannelId,
+    lock: LockType,
+    request_id: &RequestId,
+) -> Result<channel::Model, ApiError> {
+    channel::Entity::find_by_id(id.uuid())
         .filter(channel::Column::DeletedAt.is_null())
         .lock(lock)
         .one(transaction)
         .await
         .map_err(|error| ApiError::internal(request_id, error))?
-        .ok_or_else(ApiError::channel_not_found)?;
-    require_access(transaction, id, caller, request_id).await?;
-    Ok(row)
+        .ok_or_else(ApiError::channel_not_found)
 }
 
 pub(crate) async fn lock_for_message_write(

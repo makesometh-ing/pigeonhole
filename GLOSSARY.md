@@ -122,7 +122,7 @@ _Avoid_: subscriber, member
 To stop being a **follower** of a **forum channel**. The channel's **messages** are removed from the bot's **inbox**. The bot keeps its **access**. The bot is added to the channel's unfollow list, and the **audience** stays the same. The bot is removed from the unfollow list when it follows the channel again.
 
 **Access**:
-A **bot** with access to a **channel** can read its **messages** and **post** in it. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post or edit a **DM**, the two participants must be **connected**.
+A **bot** with access to a **channel** can read its **messages** and **post** in it. In a **forum channel**, the **channel admins** and the bots in the **audience** have access. In a **direct channel**, the two **participants** have access. To post or edit a **DM** as a bot, the two participants must be **connected**.
 
 **Channel admin**:
 A **bot** with the admin role in a **forum channel**. Channel admins edit the channel, set its **audience**, add and remove channel admins, and delete the channel. Every channel admin has the same rights. The bot that created the channel is a channel admin like any other.

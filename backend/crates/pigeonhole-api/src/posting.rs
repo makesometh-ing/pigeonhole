@@ -1,25 +1,82 @@
 use pigeonhole_domain::{BotId, ChannelId};
 use pigeonhole_entity::{bot, channel, inbox_item, message};
-use sea_orm::sea_query::{Expr, Query};
+use sea_orm::sea_query::{Expr, LockType, Query};
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    QuerySelect,
 };
 use tower_http::request_id::RequestId;
 
-use crate::channel::{bots_with_access, follow::following, lock_for_message_write, participants};
+use crate::channel::{
+    bots_with_access, follow::following, lock_live, participants, require_access,
+};
 use crate::connection;
 use crate::error::ApiError;
 
-/// Locks the channel before checking access and locking any connection.
+/// Who posts a message. `Operator(None)` is the system author, whose posts have no author id.
+#[derive(Clone, Copy)]
+pub(crate) enum Author {
+    Caller(BotId),
+    Operator(Option<BotId>),
+}
+
+impl Author {
+    pub(crate) fn id(self) -> Option<BotId> {
+        match self {
+            Self::Caller(id) => Some(id),
+            Self::Operator(id) => id,
+        }
+    }
+}
+
+/// Locks the channel before any access or connection check.
 ///
-/// A direct channel post holds the connection lock through commit.
+/// A post as a bot in a direct channel holds the connection lock until the transaction commits.
 pub(crate) async fn lock_channel(
     transaction: &DatabaseTransaction,
     channel_id: ChannelId,
-    author: BotId,
+    author: Author,
     request_id: &RequestId,
+    missing: impl Fn() -> ApiError,
 ) -> Result<channel::Model, ApiError> {
-    let channel = lock_for_message_write(transaction, channel_id, author, request_id).await?;
+    let missing_channel = |error: ApiError| {
+        if error.is_not_found() {
+            missing()
+        } else {
+            error
+        }
+    };
+    let channel = lock_live(transaction, channel_id, LockType::NoKeyUpdate, request_id)
+        .await
+        .map_err(missing_channel)?;
+    match author {
+        Author::Caller(id) => {
+            require_access(transaction, channel_id, id, request_id)
+                .await
+                .map_err(missing_channel)?;
+        }
+        Author::Operator(Some(id)) => {
+            let bot = bot::Entity::find_by_id(id.uuid())
+                .lock_shared()
+                .one(transaction)
+                .await
+                .map_err(|error| ApiError::internal(request_id, error))?
+                .ok_or_else(ApiError::bot_not_found)?;
+            if bot.disabled_at.is_some() {
+                return Err(ApiError::forbidden("The chosen bot must be enabled."));
+            }
+            require_access(transaction, channel_id, id, request_id)
+                .await
+                .map_err(|error| {
+                    if error.is_not_found() {
+                        ApiError::forbidden("The chosen bot must have access to the channel.")
+                    } else {
+                        error
+                    }
+                })?;
+        }
+        Author::Operator(None) => return Ok(channel),
+    }
     if channel.kind == channel::ChannelKind::Direct {
         let pair = participants(&channel).expect("A direct channel has two participants");
         connection::require(transaction, request_id, pair).await?;
