@@ -67,6 +67,19 @@ Banned forms, each with its reason:
 
 To fix a banned sentence, delete it, or replace it with the fact the reader needs.
 
+## Rules for code comments
+
+Comments are for a person reading the code. They are read inline, next to the code.
+
+- Write a comment only where the code can't be understood without it. Good names and types come first. A comment that repeats the code is deleted.
+- A comment says what the reader needs to know here: why the code is written this way, what a value means, or what goes wrong if it changes.
+- Each comment can be understood on its own. It doesn't send the reader to another file. It has no spec section numbers, tracker ids, review references, or links that the reader has to follow to understand it.
+   - Write: `// Neon can take several seconds to resume a suspended database.`
+   - Not: `// See spec section 14.3.`
+- A constant's comment gives its meaning and the reason for its value, when the name doesn't. `// Passwords shorter than this are rejected at start-up.` is a reason. `// See spec section 12.1.` isn't.
+- Doc comments (`///`, `//!`) follow the same rules. Their first sentence says what the item does, on one line.
+- These rules also cover `#[expect(..., reason = "...")]` text and test comments.
+
 ## Rules for `docs/spec.md`
 
 - Write each decision into the spec as a fact, in the section it applies to. The spec states the current design only. Keep decision records, question-and-answer lists, change history, and comparisons with other options out of the spec.
