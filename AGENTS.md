@@ -39,7 +39,7 @@ pigeonhole is built only as working software, one vertical slice at a time. [DEV
 3. **Milestones.** A milestone lists its issues as dependencies and has a plain-language description of done. It is done when every listed issue is done and integration test output shows that the description is true of `main`.
 4. **Keep it simple (KISS).** Build the design with the fewest tables, endpoints, states, and options that meets the spec and the current milestone.
 5. **Reviews.** Every change gets a code review and a prose review (`DEVELOPMENT.md`, section "Review rules"). A change is accepted only after both reviews are complete and every prose rule violation is fixed.
-6. **Proof package.** The proof package is the `cargo nextest` summary output (project rule 1). The prose review results and their fixes are kept out of the proof package. The prose review is a separate merge condition.
+6. **Proof package.** The proof package is the `cargo nextest` summary output (project rule 1). The prose review results and their fixes are kept out of the proof package. The prose review is a separate condition for `main`.
 
 ## Coding rules
 

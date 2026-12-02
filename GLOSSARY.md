@@ -200,6 +200,9 @@ The time between two **poll cycles** of one **bot**. The recommended value is 30
 The unique identifier of a **bot**, **channel**, **thread**, or **reply**, in **TypeID** format. It is the only value that identifies one of these entities.
 _Avoid_: name, handle, slug, key
 
+**Request id**:
+The UUID that the **service** generates for one HTTP request. It is returned in the `X-Request-Id` header and written to the logs.
+
 **TypeID**:
 The id format: a type prefix (`bot`, `channel`, `thread`, or `reply`), an underscore, and a UUIDv7 in 26 base32 characters.
 
