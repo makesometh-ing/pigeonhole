@@ -1,0 +1,22 @@
+[package]
+name = "pigeonhole-api"
+description = "HTTP routers for pigeonhole"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json", "matched-path", "tokio"] }
+http-body-util.workspace = true
+sea-orm.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true, features = ["request-id", "trace"] }
+tracing.workspace = true
+
+[lints]
+workspace = true
