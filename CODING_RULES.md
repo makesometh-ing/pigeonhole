@@ -13,7 +13,7 @@ How to apply them:
 
 - Every rule in part 1 applies to the pigeonhole backend. Rules written for libraries apply to the crates in `backend/crates/`, which are libraries consumed by the `pigeonhole-server` binary.
 - Rules written for FFI, `-sys` crates, and proc macros apply when the code contains those constructs.
-- Where a project rule in `AGENTS.md` and a rule in part 1 both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the pull request.
+- Where a project rule in `AGENTS.md` and a rule in part 1 both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the commit message.
 - Relative links inside a reproduced text resolve against that text's source URL given in its header.
 
 Sources:
@@ -3952,11 +3952,11 @@ How to apply them:
 
 - Every rule turned on in sources 5, 6, and 8 applies, with the options given there. Source 8 is the `v2-strict` set of `eslint-plugin-solid`: the `v2` rules plus the `v2-strict` rules. The rule descriptions are in source 7, table "Rules".
 - Every compiler check in source 9 is turned on.
-- The lint tool (for example Biome, Oxlint, or ESLint with `typescript-eslint` and `eslint-plugin-solid`) is chosen in phase 2. The chosen tool must enforce every rule above. A rule that the tool cannot enforce is listed in the pull request that sets up the tool, with the tool's nearest rule or the reason it is left out.
+- The lint tool (for example Biome, Oxlint, or ESLint with `typescript-eslint` and `eslint-plugin-solid`) is chosen in phase 2. The chosen tool must enforce every rule above. A rule that the tool cannot enforce is listed in the commit message of the change that sets up the tool, with the tool's nearest rule or the reason it is left out.
 - Code is formatted with one formatter, chosen with the lint tool. Source 4 has the typescript-eslint guidance on formatting.
 - Lint warnings fail the build in the same way as errors.
-- A lint override names the rule and gives a reason, and covers one line. A file-wide override, or a rule turned off in the lint configuration, is listed with its reason in the pull request.
-- Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the pull request.
+- A lint override names the rule and gives a reason, and covers one line. A file-wide override, or a rule turned off in the lint configuration, is listed with its reason in the commit message.
+- Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, follow the project rule in `AGENTS.md`, and record the conflict in the commit message.
 
 Sources:
 

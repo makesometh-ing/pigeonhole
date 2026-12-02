@@ -1282,8 +1282,8 @@ Integration tests and their output are the only accepted proof that the system w
   - TypeID: the spec's `valid.yml` and `invalid.yml` vectors; wrong-prefix ids return `422`.
   - Rate limits: the 61st request in a minute returns `429` with `Retry-After`; the 11th failed operator login in a minute from one client IP returns `429` with `Retry-After`, and a login after the limit resets succeeds.
 - Run with `cargo nextest run --workspace --profile ci`. The `ci` profile writes JUnit XML to `target/nextest/ci/junit.xml`.
-- CI (GitHub Actions) runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and the integration tests on every push and pull request. CI uploads the JUnit file as an artifact. Every pull request includes the test summary output in its description.
-- Phase 2 adds Playwright end-to-end tests for the admin UI, run against the Docker Compose stack. CI runs the format check, the lint, and the type check in `web/` on every push and pull request (CODING_RULES.md part 2).
+- CI (GitHub Actions) runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and the integration tests on every push. CI uploads the JUnit file as an artifact. The message of the commit that completes an issue has the test summary output.
+- Phase 2 adds Playwright end-to-end tests for the admin UI, run against the Docker Compose stack. CI runs the format check, the lint, and the type check in `web/` on every push (CODING_RULES.md part 2).
 
 ## 17. Phases
 

@@ -1,6 +1,6 @@
 # Glossary
 
-This is the vocabulary of the pigeonhole project. Docs, code comments, README files, agent instructions, ADRs, tracker entries, and pull request text use these terms with these meanings. To use a new project term, add it here first, in the same pull request. This rule is stated in [PROSE_RULES.md](PROSE_RULES.md).
+This is the vocabulary of the pigeonhole project. Docs, code comments, README files, agent instructions, ADRs, tracker entries, and commit messages use these terms with these meanings. To use a new project term, add it here first, in the same change. This rule is stated in [PROSE_RULES.md](PROSE_RULES.md).
 
 The glossary lists project terms. Product names (Postgres, Neon, Coolify, SeaORM, ESLint, Prettier), protocol and format names (HTTP, JSON, MCP, Markdown), and general programming terms keep their standard meaning.
 
@@ -224,6 +224,10 @@ _Avoid_: epic, sprint
 One unit of work inside a **milestone**, recorded in the **tracker**.
 _Avoid_: ticket, task, story
 
+**Change**:
+One or more commits for one **issue**, pushed to `main` after its **code review** and **prose review**. The message of its last commit has the **proof package**.
+_Avoid_: pull request, PR
+
 **Tracker**:
 The file `tracker.jsonl` at the repository root. It holds every **issue** and **milestone**, one JSON object per line.
 
@@ -234,4 +238,4 @@ A review of a change against the spec, the **issue**, and [CODING_RULES.md](CODI
 A review of all non-code writing in a change against [PROSE_RULES.md](PROSE_RULES.md) and this glossary.
 
 **Proof package**:
-The evidence that a change works: the `cargo nextest` summary output of the integration tests, pasted into the pull request description. Results of the **prose review** are kept out of it.
+The evidence that a change works: the `cargo nextest` summary output of the integration tests, pasted into the message of the commit that completes the issue. Results of the **prose review** are kept out of it.
