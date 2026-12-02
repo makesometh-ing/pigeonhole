@@ -5,14 +5,14 @@ use pigeonhole_domain::{BotId, ChannelId, ThreadId};
 use pigeonhole_entity::{channel, connection, receipt};
 use reqwest::{Method, StatusCode};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
+    PaginatorTrait, QueryFilter, QuerySelect, TransactionTrait,
 };
 use serde_json::{Value, json};
 
 use super::common::{
-    BOTS, DMS, RegisteredBot, TestService, connect, connection_path, json_response, register,
-    rest_post, string, tool_post, tool_schemas, validate, wait_for_blocked_request,
+    BOTS, DMS, RegisteredBot, TestService, backend_pid, connect, connection_path, json_response,
+    register, rest_post, string, tool_post, tool_schemas, validate, wait_for_blocked_request,
 };
 
 #[tokio::test]
@@ -307,14 +307,7 @@ async fn concurrent_opens_return_one_direct_channel() -> Result<()> {
         .into_active_model()
         .insert(&transaction)
         .await?;
-        let blocker: i32 = transaction
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT pg_backend_pid() AS pid",
-            ))
-            .await?
-            .context("Missing Postgres backend pid")?
-            .try_get("", "pid")?;
+        let blocker = backend_pid(&transaction).await?;
 
         let (response, ()) = tokio::try_join!(open_request(&service, &first, other.id), async {
             wait_for_blocked_request(&db, blocker).await?;
@@ -427,14 +420,7 @@ async fn posting_a_dm_requires_a_connection() -> Result<()> {
         .one(&channel_lock)
         .await?
         .context("Missing direct channel")?;
-    let blocker: i32 = channel_lock
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT pg_backend_pid() AS pid",
-        ))
-        .await?
-        .context("Missing Postgres backend pid")?
-        .try_get("", "pid")?;
+    let blocker = backend_pid(&channel_lock).await?;
     let path = threads_path(channel_id);
     let post = rest_post(
         &service,

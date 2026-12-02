@@ -2,15 +2,17 @@
 
 use anyhow::{Context, Result};
 use pigeonhole_domain::{BotId, ChannelId};
+use pigeonhole_entity::bot;
 use reqwest::{Method, StatusCode, header::CACHE_CONTROL};
-use rmcp::model::ClientConfig;
+use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::service::{RoleClient, RunningService};
+use sea_orm::{EntityTrait, QuerySelect, TransactionTrait};
 use serde_json::{Value, json};
 
 use super::auth::{mcp_initialize, unauthorized};
 use super::common::{
-    BOTS, ME, TestService, connect, json_response, register, rest_post, string, tool_post,
-    tool_schemas, validate,
+    BOTS, ME, TestService, backend_pid, connect, json_response, register, rest_post, string,
+    tool_post, tool_schemas, validate, wait_for_blocked_requests,
 };
 
 const PUBLIC_BOTS: &str = "/api/v1/public/bots";
@@ -74,6 +76,7 @@ async fn operator_updates_disables_and_reenables_a_bot() -> Result<()> {
         disabled
     );
     assert_key_rejected(&service, &bot.api_key).await?;
+    assert_whoami_unauthorized(&client).await;
 
     let still_disabled = update(&service, &token, &bot_path, &json!({"disabled": true})).await?;
     assert_eq!(still_disabled["disabled_at"], disabled["disabled_at"]);
@@ -81,13 +84,8 @@ async fn operator_updates_disables_and_reenables_a_bot() -> Result<()> {
     let peer_connections = get(&service, &peer.api_key, CONNECTIONS, "BotPage").await?;
     assert_eq!(ids(&bot_page)?, vec![bot.id, peer.id]);
     assert_eq!(ids(&peer_connections)?, vec![bot.id]);
-    let admin_connections = get(
-        &service,
-        &token,
-        &format!("{BOTS}/{}/connections", peer.id),
-        "BotPage",
-    )
-    .await?;
+    let peer_path = format!("{BOTS}/{}/connections", peer.id);
+    let admin_connections = get(&service, &token, &peer_path, "BotPage").await?;
     assert_eq!(admin_connections, peer_connections);
     let admin_page = get(&service, &token, BOTS, "AdminBotPage").await?;
     assert_eq!(admin_page["data"][0], still_disabled);
@@ -134,6 +132,7 @@ async fn rotating_a_key_revokes_the_old_key_and_returns_the_new_key_once() -> Re
     connect(&service, &token, bot.id, peer.id).await?;
     let bot_path = format!("{BOTS}/{}", bot.id);
     let before = get(&service, &token, &bot_path, "AdminBot").await?;
+    let old_client = service.mcp(&bot.api_key).await?;
 
     let rotated = rotate(&service, &token, &bot_path).await?;
     let key = string(&rotated, "api_key")?;
@@ -143,6 +142,8 @@ async fn rotating_a_key_revokes_the_old_key_and_returns_the_new_key_once() -> Re
     assert_eq!(rotated["bot"]["created_at"], before["created_at"]);
     assert!(string(&rotated["bot"], "key_created_at")? >= string(&before, "key_created_at")?);
     assert_key_rejected(&service, &bot.api_key).await?;
+    assert_whoami_unauthorized(&old_client).await;
+    old_client.cancel().await?;
 
     let caller = get(&service, key, ME, "Bot").await?;
     let client = service.mcp(key).await?;
@@ -172,9 +173,23 @@ async fn concurrent_rotations_leave_one_active_api_key() -> Result<()> {
     let token = service.login().await?;
     let bot = register(&service, &token, "Bot").await?;
     let path = format!("{BOTS}/{}", bot.id);
-    let (first, second) = tokio::try_join!(
+    let db = service.database.connect().await?;
+    let transaction = db.begin().await?;
+    bot::Entity::find_by_id(bot.id.uuid())
+        .lock_exclusive()
+        .one(&transaction)
+        .await?
+        .context("Missing bot row")?;
+    let blocker = backend_pid(&transaction).await?;
+    let release = async {
+        wait_for_blocked_requests(&db, blocker, 2).await?;
+        transaction.commit().await?;
+        Ok(())
+    };
+    let (first, second, ()) = tokio::try_join!(
         rotate(&service, &token, &path),
-        rotate(&service, &token, &path)
+        rotate(&service, &token, &path),
+        release,
     )?;
     assert_key_rejected(&service, &bot.api_key).await?;
     let mut active = 0;
@@ -240,6 +255,19 @@ async fn bot_management_validates_ids_and_patch_fields() -> Result<()> {
                 assert_eq!(error["error"]["details"][0]["field"], "bot_id");
             }
         }
+    }
+
+    let unknown_connections = format!("{BOTS}/{unknown}/connections");
+    for (field, value) in [("limit", "0"), ("cursor", "bad cursor")] {
+        let response = service
+            .request(Method::GET, &unknown_connections)
+            .bearer_auth(&token)
+            .query(&[(field, value)])
+            .send()
+            .await?;
+        let error = json_response(response, StatusCode::UNPROCESSABLE_ENTITY, "Error").await?;
+        assert_eq!(error["error"]["code"], "validation_failed");
+        assert_eq!(error["error"]["details"][0]["field"], field);
     }
 
     let original = get(&service, &token, &path, "AdminBot").await?;
@@ -521,6 +549,18 @@ async fn assert_key_rejected(service: &TestService, key: &str) -> Result<()> {
     )
     .await?;
     unauthorized(mcp_initialize(service).bearer_auth(key).send().await?).await
+}
+
+async fn assert_whoami_unauthorized(client: &RunningService<RoleClient, ClientConfig>) {
+    let error = client
+        .call_tool(CallToolRequestParams::new("whoami"))
+        .await
+        .expect_err("Expected whoami to reject the API key");
+    assert!(
+        error.is_authorization_required(),
+        "Expected HTTP 401: {error}"
+    );
+    assert_eq!(error.auth_challenge(), Some("Bearer"));
 }
 
 fn ids(page: &Value) -> Result<Vec<BotId>> {

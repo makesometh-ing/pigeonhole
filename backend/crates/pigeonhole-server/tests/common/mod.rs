@@ -14,7 +14,8 @@ use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
+    Statement,
 };
 use serde_json::{Value, json};
 use testcontainers::runners::AsyncRunner;
@@ -301,10 +302,38 @@ pub(crate) async fn tool_schemas(
     Ok((validator(&tool.input_schema)?, validator(output)?))
 }
 
+pub(crate) async fn backend_pid(transaction: &DatabaseTransaction) -> Result<i32> {
+    Ok(transaction
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .context("Missing Postgres backend pid")?
+        .try_get("", "pid")?)
+}
+
 pub(crate) async fn wait_for_blocked_request(db: &DatabaseConnection, blocker: i32) -> Result<()> {
+    wait_for_blocked_requests(db, blocker, 1).await
+}
+
+pub(crate) async fn wait_for_blocked_requests(
+    db: &DatabaseConnection,
+    blocker: i32,
+    expected: i64,
+) -> Result<()> {
+    // A request can wait behind another request in the lock queue.
     let statement = Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked",
+        "WITH RECURSIVE blocked(pid) AS (
+            SELECT $1::int
+            UNION
+            SELECT activity.pid
+            FROM blocked
+            JOIN pg_stat_activity AS activity ON blocked.pid = ANY(pg_blocking_pids(activity.pid))
+            WHERE activity.datname = current_database() AND activity.wait_event_type = 'Lock'
+        )
+        SELECT count(*) - 1 AS waiting FROM blocked",
         [blocker.into()],
     );
     tokio::time::timeout(Duration::from_secs(4), async {
@@ -313,12 +342,12 @@ pub(crate) async fn wait_for_blocked_request(db: &DatabaseConnection, blocker: i
                 .query_one_raw(statement.clone())
                 .await?
                 .context("Missing lock state")?;
-            if row.try_get::<bool>("", "blocked")? {
+            if row.try_get::<i64>("", "waiting")? >= expected {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .context("Request did not wait for the row lock")?
+    .with_context(|| format!("Timed out waiting for {expected} blocked requests"))?
 }

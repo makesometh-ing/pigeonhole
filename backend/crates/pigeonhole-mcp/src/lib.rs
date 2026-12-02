@@ -118,7 +118,8 @@ impl Server {
         Extension(parts): Extension<Parts>,
         Parameters(arguments): Parameters<JsonObject>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.dispatch_list(&parts, &["connections"], &arguments, &[]).await
+        self.dispatch_list(&parts, &["connections"], &arguments, &[])
+            .await
     }
 
     #[tool(

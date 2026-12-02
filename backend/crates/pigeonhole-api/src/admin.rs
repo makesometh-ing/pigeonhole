@@ -64,7 +64,7 @@ pub(crate) struct UpdateBot {
     #[serde(default, deserialize_with = "present")]
     #[expect(
         clippy::option_option,
-        reason = "An absent description and JSON null have different meanings."
+        reason = "An absent description leaves it unchanged. JSON null clears it."
     )]
     description: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]

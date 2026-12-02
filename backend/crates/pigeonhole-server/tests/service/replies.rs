@@ -11,14 +11,14 @@ use rmcp::model::ClientConfig;
 use rmcp::service::{RoleClient, RunningService};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, Set,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 
 use super::common::{
-    DMS, RegisteredBot, TestService, connect, json_response, register, rest_post, string,
-    tool_post, tool_schemas, validate, wait_for_blocked_request,
+    DMS, RegisteredBot, TestService, backend_pid, connect, json_response, register, rest_post,
+    string, tool_post, tool_schemas, validate, wait_for_blocked_request,
 };
 
 const CHANNELS: &str = "/api/v1/public/channels";
@@ -730,17 +730,6 @@ async fn message_reads_and_reply_posts_validate_id_prefixes() -> Result<()> {
     );
     mcp.cancel().await?;
     Ok(())
-}
-
-async fn backend_pid(transaction: &DatabaseTransaction) -> Result<i32> {
-    Ok(transaction
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT pg_backend_pid() AS pid",
-        ))
-        .await?
-        .context("Missing Postgres backend pid")?
-        .try_get("", "pid")?)
 }
 
 #[tokio::test]

@@ -59,7 +59,12 @@ pub(crate) async fn list_response(
     request_id: &RequestId,
 ) -> Result<Response, ApiError> {
     let page = page
-        .fetch(&mut bots.cursor_by(bot::Column::Id), db, request_id, |row| row.id)
+        .fetch(
+            &mut bots.cursor_by(bot::Column::Id),
+            db,
+            request_id,
+            |row| row.id,
+        )
         .await?;
     Ok(super::json(StatusCode::OK, page.map(Bot::from)))
 }
