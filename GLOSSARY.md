@@ -164,7 +164,7 @@ The record of one **bot**'s progress on one **message**. Its state is **new** or
 _Avoid_: notification, delivery, read marker
 
 **New**:
-The **receipt** state of a **message** that the **bot** hasn't **marked** since the message was posted or last edited.
+The **receipt** state of a **message** from when it's posted or edited until the **bot** **marks** it `done`.
 
 **Done**:
 The **receipt** state after the **bot** marks the **message** `done`. When the message is edited, the receipt is set to **new**.
