@@ -1,6 +1,6 @@
 # Coding rules
 
-These rules govern all Rust code in this repository. They are reproduced verbatim from two published sources. Nothing in the reproduced texts has been shortened, summarised, or edited. The only change is that the byte-order mark at the start of source file 2 was removed.
+These rules govern all Rust code in this repository. They are reproduced verbatim from the three published texts listed under "Sources" below.
 
 How to apply them:
 
