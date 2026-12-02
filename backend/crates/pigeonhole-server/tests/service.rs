@@ -2,16 +2,21 @@
 
 mod common;
 
+use std::net::{Ipv4Addr, TcpListener};
+use std::process::Stdio;
+use std::time::Duration;
+
 use anyhow::{Context, Result};
-use reqwest::{Body, Method, StatusCode};
+use reqwest::{Body, Client, Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-use common::{TestDatabase, TestService, json_response};
+use common::{DATABASE_PASSWORD, TestDatabase, TestService, json_response};
 
 const LIVE: &str = "/api/health";
 const READY: &str = "/api/health/ready";
 const BODY_LIMIT: usize = 64 * 1024;
+const ADMIN_PASSWORD: &str = "éééééééééééééééé";
 
 #[tokio::test]
 async fn liveness_returns_version_and_request_id() -> Result<()> {
@@ -125,6 +130,9 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
         ("ADMIN_PASSWORD", None),
         ("ADMIN_PASSWORD", Some("ééééééééééééééé")),
         ("DB_MAX_CONNECTIONS", Some("0")),
+        ("RATE_LIMIT_PER_MINUTE", Some("0")),
+        ("RATE_LIMIT_BURST", Some("-1")),
+        ("TRUSTED_PROXY_HOPS", Some("4294967296")),
         ("PORT", Some("65536")),
         ("LOG_LEVEL", Some("pigeonhole=verbose")),
     ];
@@ -133,7 +141,7 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
         command.envs([
             ("DATABASE_URL", "postgres://127.0.0.1/pigeonhole"),
             ("ADMIN_USERNAME", "operator"),
-            ("ADMIN_PASSWORD", "éééééééééééééééé"),
+            ("ADMIN_PASSWORD", ADMIN_PASSWORD),
         ]);
         match value {
             Some(value) => command.env(name, value),
@@ -153,6 +161,68 @@ async fn startup_rejects_invalid_environment_variables() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn default_serve_becomes_ready_and_shuts_down_without_logging_credentials() -> Result<()> {
+    let database = TestDatabase::start().await?;
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port();
+    let child = binary()
+        .envs([
+            ("DATABASE_URL", database.url.as_str()),
+            ("ADMIN_USERNAME", "operator"),
+            ("ADMIN_PASSWORD", ADMIN_PASSWORD),
+            ("PORT", &port.to_string()),
+            ("LOG_LEVEL", "trace"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let pid = child.id().context("Missing service process id")?;
+    let output = child.wait_with_output();
+    tokio::pin!(output);
+
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(1))
+        .build()?;
+    let address = format!("http://127.0.0.1:{port}{READY}");
+    let wait_ready = async {
+        loop {
+            if let Ok(response) = client.get(&address).send().await
+                && response.status() == StatusCode::OK
+            {
+                return json_response(response, StatusCode::OK, "Health").await;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let ready = tokio::select! {
+        ready = tokio::time::timeout(Duration::from_secs(15), wait_ready) => ready,
+        result = &mut output => anyhow::bail!("Service exited before readiness with {}", result?.status),
+    };
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .await?;
+    assert!(status.success(), "Could not send SIGTERM");
+    let output = tokio::time::timeout(Duration::from_secs(5), output).await??;
+    assert!(
+        output.status.success(),
+        "Service exited with {}",
+        output.status
+    );
+    for logs in [&output.stdout, &output.stderr] {
+        let logs = String::from_utf8_lossy(logs);
+        for credential in [DATABASE_PASSWORD, ADMIN_PASSWORD] {
+            assert!(!logs.contains(credential), "Service logged a credential");
+        }
+    }
+    assert_eq!(ready??, health("ok", Some("ok")));
+    Ok(())
+}
+
 #[tokio::test]
 async fn migrate_applies_pending_migrations_and_exits() -> Result<()> {
     use sea_orm::ConnectionTrait;
@@ -163,7 +233,7 @@ async fn migrate_applies_pending_migrations_and_exits() -> Result<()> {
         .envs([
             ("DATABASE_URL", database.url.as_str()),
             ("ADMIN_USERNAME", "operator"),
-            ("ADMIN_PASSWORD", "éééééééééééééééé"),
+            ("ADMIN_PASSWORD", ADMIN_PASSWORD),
         ])
         .output()
         .await?;

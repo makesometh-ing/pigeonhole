@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 const SCHEMA: &str = include_str!("../../../../schema/pigeonhole.v1.schema.json");
+pub(crate) const DATABASE_PASSWORD: &str = "fixture-postgres-password";
 
 pub(crate) struct TestDatabase {
     container: ContainerAsync<Postgres>,
@@ -23,10 +24,14 @@ pub(crate) struct TestDatabase {
 
 impl TestDatabase {
     pub(crate) async fn start() -> Result<Self> {
-        let container = Postgres::default().with_tag("17").start().await?;
+        let container = Postgres::default()
+            .with_password(DATABASE_PASSWORD)
+            .with_tag("17")
+            .start()
+            .await?;
         let host = container.get_host().await?;
         let port = container.get_host_port_ipv4(5432).await?;
-        let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+        let url = format!("postgres://postgres:{DATABASE_PASSWORD}@{host}:{port}/postgres");
         Ok(Self { container, url })
     }
 
@@ -53,7 +58,7 @@ impl TestService {
         let database = TestDatabase::start().await?;
         let db = database.connect().await?;
         pigeonhole_migration::migrate(&db).await?;
-        let router = pigeonhole_api::router(db);
+        let router = pigeonhole_server::app(pigeonhole_api::AppState::new(db));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let client = Client::builder()

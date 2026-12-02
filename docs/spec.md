@@ -1257,7 +1257,7 @@ Routing:
 | `DB_MAX_CONNECTIONS` | api | no | `10` | Pool size, a positive 32-bit unsigned integer |
 | `TRUSTED_PROXY_HOPS` | api | no | `1` | `X-Forwarded-For` hops used for the client IP: `1` in phase 1 (Coolify proxy), `2` in phase 2 (Coolify proxy and Caddy) |
 
-`serve` and `migrate` read the Postgres connection string, the admin username, and the admin password. `healthcheck` uses `PORT` and `LOG_LEVEL`.
+The `serve` and `migrate` subcommands read the variables in this table. The `healthcheck` subcommand reads `PORT` and `LOG_LEVEL`.
 
 ## 16. Testing
 

@@ -6,7 +6,9 @@ Phase 1 is in progress. The service runs migrations and serves the liveness and 
 
 ## Run the service locally
 
-Use stable Rust, Docker, and OpenSSL. Start Postgres 17 on port 5432 and wait for it to accept connections.
+You need stable Rust, Docker, and OpenSSL. Run the next two blocks in the same shell.
+
+Start Postgres 17 on port 5432 and wait for it to accept connections.
 
 ```sh
 postgres_password="$(openssl rand -hex 16)"

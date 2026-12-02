@@ -18,6 +18,7 @@ use tracing::{Span, info, info_span};
 use crate::error::ApiError;
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+// See spec sections 5.6 and 9.3.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
 pub(crate) fn apply(router: Router) -> Router {
@@ -45,11 +46,12 @@ pub(crate) fn apply(router: Router) -> Router {
                         )
                     })
                     .on_response(|response: &Response, latency: Duration, _: &Span| {
+                        let latency_ms = u64::try_from(latency.as_millis()).unwrap_or(u64::MAX);
                         info!(
                             name: "http.request.completed",
                             {
                                 http.response.status_code = response.status().as_u16(),
-                                latency_ms = latency.as_millis(),
+                                latency_ms,
                             },
                             "Request completed."
                         );
@@ -61,6 +63,14 @@ pub(crate) fn apply(router: Router) -> Router {
 }
 
 async fn limit_body(request: Request, next: Next) -> Result<Response, ApiError> {
+    if request
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+        .is_some_and(|length| length > MAX_BODY_BYTES)
+    {
+        return Err(ApiError::payload_too_large());
+    }
     let (parts, body) = request.into_parts();
     let bytes = to_bytes(body, MAX_BODY_BYTES).await.map_err(|error| {
         if error

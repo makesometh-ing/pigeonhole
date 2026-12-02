@@ -2,6 +2,7 @@
 
 mod config;
 
+use std::collections::HashSet;
 use std::env;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::process::ExitCode;
@@ -9,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use mimalloc::MiMalloc;
+use pigeonhole_api::AppState;
 use sea_orm::Database;
 use tokio::net::TcpListener;
 use tracing::{error, info};
@@ -41,9 +43,16 @@ async fn main() -> ExitCode {
     match run(filter).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            let mut seen = HashSet::new();
+            let message = error
+                .chain()
+                .map(ToString::to_string)
+                .filter(|message| seen.insert(message.clone()))
+                .collect::<Vec<_>>()
+                .join(": ");
             error!(
                 name: "service.command.failed",
-                { error.message = %format_args!("{error:#}") },
+                { error.message = %message },
                 "Command failed."
             );
             ExitCode::FAILURE
@@ -76,11 +85,43 @@ async fn run(filter: Result<EnvFilter>) -> Result<()> {
             { server.port = config.port },
             "Service is listening."
         );
-        axum::serve(listener, pigeonhole_api::router(db))
+        axum::serve(listener, pigeonhole_server::app(AppState::new(db)))
+            .with_graceful_shutdown(shutdown())
             .await
             .context("Could not serve HTTP")?;
     }
     Ok(())
+}
+
+async fn shutdown() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::warn!({ error.message = %error }, "Could not listen for Ctrl-C.");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate() => {}
+    }
+    #[cfg(not(unix))]
+    interrupt.await;
+}
+
+#[cfg(unix)]
+async fn terminate() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    match signal(SignalKind::terminate()) {
+        Ok(mut signal) => {
+            signal.recv().await;
+        }
+        Err(error) => {
+            tracing::warn!({ error.message = %error }, "Could not listen for SIGTERM.");
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 fn command() -> Result<Command> {

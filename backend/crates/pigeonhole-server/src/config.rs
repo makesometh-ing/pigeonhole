@@ -9,12 +9,26 @@ use sea_orm::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
 
+// See spec section 14.3.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+// See spec section 12.1.
+const MIN_PASSWORD_CODE_POINTS: usize = 16;
+
+// See spec section 15.3.
+const DEFAULT_MAX_CONNECTIONS: &str = "10";
+const DEFAULT_PORT: &str = "8080";
+const DEFAULT_RATE_LIMIT_PER_MINUTE: &str = "60";
+const DEFAULT_RATE_LIMIT_BURST: &str = "20";
+const DEFAULT_TRUSTED_PROXY_HOPS: &str = "1";
 
 pub(crate) struct Config {
     pub(crate) database: ConnectOptions,
     pub(crate) port: u16,
+    _rate_limit_per_minute: NonZeroU32,
+    _rate_limit_burst: NonZeroU32,
+    _trusted_proxy_hops: u32,
 }
 
 impl Config {
@@ -33,14 +47,11 @@ impl Config {
         );
         let password = required("ADMIN_PASSWORD")?;
         ensure!(
-            password.chars().count() >= 16,
-            "ADMIN_PASSWORD must contain at least 16 characters"
+            password.chars().count() >= MIN_PASSWORD_CODE_POINTS,
+            "ADMIN_PASSWORD must contain at least {MIN_PASSWORD_CODE_POINTS} Unicode code points"
         );
 
-        let max_connections = read("DB_MAX_CONNECTIONS")?
-            .unwrap_or_else(|| "10".to_owned())
-            .parse::<NonZeroU32>()
-            .context("DB_MAX_CONNECTIONS must be a positive 32-bit integer")?;
+        let max_connections = positive_integer("DB_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS)?;
         let mut database = ConnectOptions::new(url);
         database
             .max_connections(max_connections.get())
@@ -52,16 +63,35 @@ impl Config {
         Ok(Self {
             database,
             port: port()?,
+            _rate_limit_per_minute: positive_integer(
+                "RATE_LIMIT_PER_MINUTE",
+                DEFAULT_RATE_LIMIT_PER_MINUTE,
+            )?,
+            _rate_limit_burst: positive_integer("RATE_LIMIT_BURST", DEFAULT_RATE_LIMIT_BURST)?,
+            _trusted_proxy_hops: read("TRUSTED_PROXY_HOPS")?
+                .as_deref()
+                .unwrap_or(DEFAULT_TRUSTED_PROXY_HOPS)
+                .parse()
+                .context("TRUSTED_PROXY_HOPS must be a 32-bit unsigned integer")?,
         })
     }
 }
 
 pub(crate) fn port() -> Result<u16> {
     let port = read("PORT")?
-        .unwrap_or_else(|| "8080".to_owned())
+        .as_deref()
+        .unwrap_or(DEFAULT_PORT)
         .parse::<NonZeroU16>()
         .context("PORT must be between 1 and 65535")?;
     Ok(port.get())
+}
+
+fn positive_integer(name: &str, default: &str) -> Result<NonZeroU32> {
+    read(name)?
+        .as_deref()
+        .unwrap_or(default)
+        .parse()
+        .with_context(|| format!("{name} must be a positive 32-bit unsigned integer"))
 }
 
 pub(crate) fn log_filter() -> Result<EnvFilter> {

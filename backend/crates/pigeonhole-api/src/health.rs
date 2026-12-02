@@ -5,10 +5,14 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use tokio::time::timeout;
+use tracing::warn;
 
+use crate::AppState;
+
+// See spec section 9.4.
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Serialize)]
@@ -36,12 +40,18 @@ pub(crate) async fn live() -> Response {
     )
 }
 
-pub(crate) async fn ready(State(db): State<DatabaseConnection>) -> Response {
-    let (http_status, status) =
-        match timeout(READY_TIMEOUT, db.execute_unprepared("SELECT 1")).await {
-            Ok(Ok(_)) => (StatusCode::OK, Status::Ok),
-            Ok(Err(_)) | Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Status::Unavailable),
-        };
+pub(crate) async fn ready(State(state): State<AppState>) -> Response {
+    let failure = match timeout(READY_TIMEOUT, state.db.execute_unprepared("SELECT 1")).await {
+        Ok(Ok(_)) => None,
+        Ok(Err(error)) => Some(error.to_string()),
+        Err(_) => Some("timeout".to_owned()),
+    };
+    let (http_status, status) = if let Some(message) = failure {
+        warn!(name: "health.ready.failed", { error.message = %message }, "Readiness check failed.");
+        (StatusCode::SERVICE_UNAVAILABLE, Status::Unavailable)
+    } else {
+        (StatusCode::OK, Status::Ok)
+    };
 
     super::json(
         http_status,
