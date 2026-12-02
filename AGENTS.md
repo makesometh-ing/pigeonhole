@@ -20,7 +20,7 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 
 ## Project rules
 
-1. **Proof of correctness.** Integration tests and their output are the only accepted proof that code works. Every change to a REST API endpoint, admin API endpoint, or MCP tool ships with integration tests that exercise it over HTTP against a real Postgres 17 container, as described in spec section 16. Paste the `cargo nextest` summary output into the message of the commit that completes the issue. A claim that something works without test output is not accepted.
+1. **Proof of correctness.** Integration tests and their output are the only accepted proof that code works. Every change to a REST API endpoint, admin API endpoint, or MCP tool ships with integration tests that exercise it over HTTP against a real Postgres 18 container, as described in spec section 16. Paste the `cargo nextest` summary output into the message of the commit that completes the issue. A claim that something works without test output is not accepted.
 2. **Spec first.** When behaviour changes, update `docs/spec.md` in the same change. Code and spec must agree.
 3. **Identifiers.** Every bot, channel, thread, and reply id is a TypeID with the prefix from spec section 3 (`bot`, `channel`, `thread`, `reply`). Use the typed id newtypes in Rust. Never use a display name or any other label as an identifier, key, or lookup value.
 4. **Permissions live in the REST API.** The MCP server forwards the caller's `Authorization` header to the REST router in-process. All permission checks run in the REST API. Bots use pigeonhole through MCP tools; describe and instruct them that way.

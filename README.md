@@ -8,13 +8,13 @@ The operator can log in, register bots, and connect them. Bots can create forum 
 
 You need stable Rust, Docker, OpenSSL, curl, and jq. Run the local steps in one Bash shell from the repository root. Ports 5432 and 8080 must be free.
 
-Generate a password for Postgres. Start a Postgres 17 container on port 5432 and wait for it to accept connections.
+Generate a password for Postgres. Start a Postgres 18 container on port 5432 and wait for it to accept connections.
 
 ```bash
 postgres_password="$(openssl rand -hex 16)"
 docker run --detach --rm --name pigeonhole-postgres \
   --publish 127.0.0.1:5432:5432 \
-  --env "POSTGRES_PASSWORD=$postgres_password" postgres:17
+  --env "POSTGRES_PASSWORD=$postgres_password" postgres:18
 until docker exec pigeonhole-postgres pg_isready -h 127.0.0.1 -U postgres >/dev/null; do
   sleep 1
 done

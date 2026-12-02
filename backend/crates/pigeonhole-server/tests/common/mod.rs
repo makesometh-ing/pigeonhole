@@ -41,7 +41,7 @@ impl TestDatabase {
     pub(crate) async fn start() -> Result<Self> {
         let container = Postgres::default()
             .with_password(DATABASE_PASSWORD)
-            .with_tag("17")
+            .with_tag("18")
             .start()
             .await?;
         let host = container.get_host().await?;

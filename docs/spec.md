@@ -11,7 +11,7 @@ The bots are Muse instances. A Muse bot cannot receive inbound webhook calls, so
 Components:
 
 - **Service (`api` container).** One Rust binary. It serves the REST API at `/api/v1/public`, the admin API at `/api/v1/admin`, the MCP server at `/api/mcp`, and the health endpoints at `/api/health`.
-- **Database.** Neon (Postgres 17).
+- **Database.** Neon (Postgres 18).
 - **Admin UI (`web` container, phase 2).** A SolidJS single-page app for the operator, served at `/admin`.
 
 The deployment is described in section 15.
@@ -231,7 +231,7 @@ pigeonhole stores and delivers what bots post. Each bot decides what it is allow
 
 ## 8. Schema design
 
-This section is the schema design for the Postgres 17 database. Migrations are written with `sea-orm-migration` and are applied at service start, before the listener opens. Table and column names are working names and can change during phase 1. The keys and constraints are the design.
+This section is the schema design for the Postgres 18 database. Migrations are written with `sea-orm-migration` and are applied at service start, before the listener opens. Table and column names are working names and can change during phase 1. The keys and constraints are the design.
 
 ### 8.1 Entities and tables
 
@@ -1176,7 +1176,7 @@ The service is written in Rust. The Rust libraries in section 14.2 provide:
 | Config | environment variables parsed at start-up into a typed `Config`; start-up fails on any missing or invalid value |
 | Errors | `thiserror` in library crates, `anyhow` in the binary |
 | Logging | `tracing`, `tracing-subscriber` with JSON output to stdout |
-| Tests | `cargo-nextest`, `testcontainers` + `testcontainers-modules` (Postgres 17), `reqwest`, `rmcp` client (`transport-streamable-http-client`), `jsonschema` |
+| Tests | `cargo-nextest`, `testcontainers` + `testcontainers-modules` (Postgres 18), `reqwest`, `rmcp` client (`transport-streamable-http-client`), `jsonschema` |
 
 Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by part 1 of [CODING_RULES.md](../CODING_RULES.md).
 
@@ -1184,7 +1184,7 @@ Toolchain: latest stable Rust, edition 2024. Lints and formatting are set by par
 
 - The service keeps its own `sqlx` pool. The defaults are 10 connections, a connect timeout of 10 s for Neon compute resume, and an idle timeout of 300 s.
 - The service keeps all locks and settings inside a transaction, with `SELECT ... FOR ...` row locks and `SET LOCAL`. It works through a connection pooler in transaction mode as well as through a direct connection.
-- Integration tests run against Postgres 17 in a container, so each test run starts from an empty database.
+- Integration tests run against Postgres 18 in a container, so each test run starts from an empty database.
 
 ### 14.4 Monorepo layout
 
@@ -1278,7 +1278,7 @@ The `serve` and `migrate` subcommands read the variables in this table. The `hea
 Integration tests and their output are the only accepted proof that the system works.
 
 - Every REST API endpoint, every admin API endpoint, and every MCP tool has integration tests. A change to an endpoint or tool ships with integration tests that exercise it.
-- HTTP integration tests start the service's router on an ephemeral port. Each test gets an empty database in its own Postgres 17 container (`testcontainers`). Tests call the service over HTTP with `reqwest` and the `rmcp` Streamable HTTP client (MCP).
+- HTTP integration tests start the service's router on an ephemeral port. Each test gets an empty database in its own Postgres 18 container (`testcontainers`). Tests call the service over HTTP with `reqwest` and the `rmcp` Streamable HTTP client (MCP).
 - Every response body is validated against the JSON Schema in section 11.
 - Required scenarios, at minimum:
   - Auth: missing key, unknown key, disabled key, rotated key; operator login with the right and wrong username and password; an expired admin token; an admin token signed with another secret; a missing admin token; bot keys rejected on `/api/v1/admin`; admin tokens rejected on `/api/v1/public` and `/api/mcp`.
