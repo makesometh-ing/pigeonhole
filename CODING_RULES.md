@@ -1,12 +1,19 @@
 # Coding rules
 
-These rules govern all Rust code in this repository. They are reproduced verbatim from the three published texts listed under "Sources" below.
+This file has the coding rules for all code in this repository, in two parts:
+
+- Part 1: Rust. Three published texts, reproduced verbatim (sources 1 to 3).
+- Part 2: TypeScript and SolidJS. The tools, their configuration, and their enforcement, with six published texts reproduced verbatim (sources 4 to 9).
+
+## Part 1: Rust
+
+These rules apply to all Rust code in this repository. They are reproduced verbatim from the three published texts listed under "Sources" below.
 
 How to apply them:
 
-- Every rule below applies to the pigeonhole backend. Rules written for libraries apply to the crates in `backend/crates/`, which are libraries consumed by the `pigeonhole-server` binary.
+- Every rule in part 1 applies to the pigeonhole backend. Rules written for libraries apply to the crates in `backend/crates/`, which are libraries consumed by the `pigeonhole-server` binary.
 - Rules written for FFI, `-sys` crates, and proc macros apply when the code contains those constructs.
-- Where a project rule in `AGENTS.md` and a rule below both apply, follow both. Where they conflict, `AGENTS.md` wins, and the conflict is recorded in the pull request.
+- Where a project rule in `AGENTS.md` and a rule in part 1 both apply, follow both. Where they conflict, `AGENTS.md` wins, and the conflict is recorded in the pull request.
 - Relative links inside a reproduced text resolve against that text's source URL given in its header.
 
 Sources:
@@ -3934,3 +3941,730 @@ should be free to do so.
 <!-- END VERBATIM: source 3 -->
 
 Relative links in source 3 resolve against <https://microsoft.github.io/rust-guidelines/guidelines/>.
+
+---
+
+## Part 2: TypeScript and SolidJS
+
+These rules apply to all TypeScript and SolidJS code in `web/`: the admin UI (spec section 13) and any TypeScript in the prototypes in `web/prototypes/`. The tools, their configuration, and the enforcement are set in sections 2.1 to 2.4. Sources 4 to 9 below are reproduced verbatim. They contain the rule sets turned on by the configuration.
+
+How to apply them:
+
+- Every rule turned on by the configuration in section 2.2 applies. The rule lists are in sources 5, 6, 7 (table "Rules"), 8, and 9.
+- Where a project rule in `AGENTS.md` and a rule in this part both apply, follow both. Where they conflict, `AGENTS.md` wins, and the conflict is recorded in the pull request.
+
+### 2.1 Tools
+
+| Concern | Tool | Configuration |
+|---|---|---|
+| Type checking | TypeScript compiler, `tsc --noEmit` | `tsconfig.json` extends `@tsconfig/strictest` (source 9) and adds the Solid JSX settings. |
+| Linting | ESLint 9 with a flat config, with type information (typed linting) | `@eslint/js` `recommended`; `typescript-eslint` `strictTypeChecked` (source 5) and `stylisticTypeChecked` (source 6); `eslint-plugin-solid` `v2-strict` (source 8); `@eslint-community/eslint-plugin-eslint-comments` `recommended` with `require-description`; `eslint-config-prettier` last. |
+| Formatting | Prettier | Prettier defaults. `.prettierrc.json` contains `{}`. |
+
+Reasons for these choices:
+
+- `strict-type-checked` is the strictest typescript-eslint configuration for production use. It contains all of `recommended`, `recommended-type-checked`, and `strict` (source 4). The `all` configuration is excluded, because its publisher recommends against it: many of its rules conflict with each other.
+- `stylistic-type-checked` contains all of `stylistic`, plus the stylistic rules that need type information (source 4).
+- `v2-strict` is the strictest `eslint-plugin-solid` configuration for Solid 2.0. It contains everything in `v2` plus the plugin's strongest opinions (source 7). The admin UI uses `solid-js` 2.0.x.
+- `@tsconfig/strictest` is the strictest base `tsconfig.json` published in the `tsconfig/bases` repository (source 9).
+- The typescript-eslint configurations turn on no formatting rules, and their publisher recommends Prettier or an equivalent for formatting (source 4). Formatting is checked by Prettier only.
+- With `require-description` and `reportUnusedDisableDirectives`, every lint override is visible and has a reason.
+
+### 2.2 Configuration
+
+`web/tsconfig.json`:
+
+```json
+{
+  "extends": "@tsconfig/strictest/tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "verbatimModuleSyntax": true,
+    "types": ["vite/client"],
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
+}
+```
+
+`web/eslint.config.js`:
+
+```js
+// @ts-check
+import js from "@eslint/js";
+import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
+import prettier from "eslint-config-prettier";
+import solid from "eslint-plugin-solid/configs/v2-strict";
+import { defineConfig } from "eslint/config";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+export default defineConfig(
+  { ignores: ["dist/"] },
+  {
+    files: ["**/*.{ts,tsx}"],
+    extends: [
+      js.configs.recommended,
+      tseslint.configs.strictTypeChecked,
+      tseslint.configs.stylisticTypeChecked,
+      solid,
+      comments.recommended,
+    ],
+    languageOptions: {
+      globals: globals.browser,
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    linterOptions: {
+      reportUnusedDisableDirectives: "error",
+    },
+    rules: {
+      "@eslint-community/eslint-comments/require-description": "error",
+    },
+  },
+  prettier,
+);
+```
+
+`web/package.json` scripts:
+
+```json
+{
+  "scripts": {
+    "format:check": "prettier --check .",
+    "lint": "eslint --max-warnings 0 .",
+    "typecheck": "tsc --noEmit"
+  }
+}
+```
+
+### 2.3 Enforcement
+
+- Before every commit that changes `web/`, run from `web/`: `pnpm format:check`, `pnpm lint`, `pnpm typecheck`. All three must pass (`AGENTS.md` project rule 8).
+- CI (GitHub Actions) runs the same three commands on every push and pull request. A failure of any command fails the build.
+- `eslint --max-warnings 0` turns every warning into a failure, including the rules set to `warn` in the shared configurations.
+- Every linter, formatter, and type package is pinned to an exact version in `web/package.json`, and `web/pnpm-lock.yaml` is committed. Under source 4, the rules of `strict-type-checked` can change outside major versions, so each upgrade is a separate pull request with the new lint output.
+
+### 2.4 Overrides and type escapes
+
+- A lint override is a single-line comment, `// eslint-disable-next-line <rule> -- <reason>`. A disable comment without a reason fails `require-description`. A disable comment that matches no problem fails `reportUnusedDisableDirectives`.
+- A file-wide override, or a change to a rule in `eslint.config.js`, is listed with its reason in the pull request description.
+- `any`, non-null assertions (`!`), and `@ts-ignore` are errors under source 5 (`no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`). `@ts-expect-error` needs a description of at least 10 characters.
+
+### 2.5 Sources
+
+| # | Source | Publisher | Licence | Revision | Retrieved |
+|---|---|---|---|---|---|
+| 4 | Shared Configs: <https://typescript-eslint.io/users/configs/> (file `docs/users/Shared_Configurations.mdx` in <https://github.com/typescript-eslint/typescript-eslint>), excerpts | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
+| 5 | `strict-type-checked` flat config: file `packages/eslint-plugin/src/configs/flat/strict-type-checked.ts` in <https://github.com/typescript-eslint/typescript-eslint> | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
+| 6 | `stylistic-type-checked` flat config: file `packages/eslint-plugin/src/configs/flat/stylistic-type-checked.ts` in <https://github.com/typescript-eslint/typescript-eslint> | typescript-eslint | MIT | commit `904973196321a8b480ae4da7414c7dfbd2dbc9ac` | 2026-12-02 |
+| 7 | Solid ESLint Plugin README, sections "Solid 2.0" and "Rules": file `README.md` in <https://github.com/solidjs-community/eslint-plugin-solid>, excerpts | solidjs-community | MIT | commit `d3e946cf6282c2244c25724d33c29fc2725606d6` | 2026-12-02 |
+| 8 | `v2` and `v2-strict` configs: files `packages/eslint-plugin-solid/src/configs/v2.ts` and `packages/eslint-plugin-solid/src/configs/v2-strict.ts` in <https://github.com/solidjs-community/eslint-plugin-solid> | solidjs-community | MIT | commit `d3e946cf6282c2244c25724d33c29fc2725606d6` | 2026-12-02 |
+| 9 | `@tsconfig/strictest`: file `bases/strictest.json` in <https://github.com/tsconfig/bases> | tsconfig/bases (Microsoft) | MIT | commit `6aab4818dd3c0793d622aa2b7587f663c2762f82` | 2026-12-02 |
+
+Licence notices: typescript-eslint is Copyright (c) 2019 typescript-eslint and other contributors, licensed under the MIT license (<https://github.com/typescript-eslint/typescript-eslint/blob/main/LICENSE>). eslint-plugin-solid is Copyright (c) 2021 Josh Wilson, licensed under the MIT license (<https://github.com/solidjs-community/eslint-plugin-solid/blob/main/LICENSE>). tsconfig/bases is Copyright (c) Microsoft Corporation, licensed under the MIT license (<https://github.com/tsconfig/bases/blob/main/LICENSE.md>).
+
+Sources 5, 6, 8, and 9 are source files. Each is shown in a fenced code block, and the fence lines are added for display. Sources 4 and 7 are excerpts: each excerpt is one or more whole sections, reproduced verbatim, with its line range in the source file given in its marker. Relative links inside a reproduced text resolve against the URL of its file in the source repository.
+
+---
+
+<!-- BEGIN VERBATIM: source 4, Shared Configs, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, docs/users/Shared_Configurations.mdx, lines 9-13 -->
+
+[ESLint shareable configurations](https://eslint.org/docs/latest/developer-guide/shareable-configs) exist to provide a comprehensive list of rules settings that you can start with.
+`@typescript-eslint/eslint-plugin` includes built-in configurations you can extend from to pull in the recommended starting rules.
+
+> With the exception of `all`, `strict`, and `strict-type-checked`, all configurations are considered "stable".
+> Rule additions and removals are treated as breaking changes and will only be done in major version bumps.
+
+<!-- END VERBATIM: source 4 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 4, Shared Configs, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, docs/users/Shared_Configurations.mdx, lines 173-192 -->
+
+## Recommended Configurations
+
+We recommend that most projects should extend from one of:
+
+- [`recommended`](#recommended): Recommended rules for code correctness that you can drop in without additional configuration.
+- [`recommended-type-checked`](#recommended-type-checked): Contains `recommended` + additional recommended rules that require type information.
+- [`strict`](#strict): Contains `recommended` + additional strict rules that can also catch bugs but are more opinionated than recommended rules.
+- [`strict-type-checked`](#strict-type-checked): Contains `strict` + additional strict rules require type information.
+
+Additionally, we provide a [`stylistic`](#stylistic) config that enforces concise and consistent code.
+We recommend that most projects should extend from either:
+
+- [`stylistic`](#stylistic): Stylistic rules you can drop in without additional configuration.
+- [`stylistic-type-checked`](#stylistic-type-checked): Contains `stylistic` + additional stylistic rules that require type information.
+
+:::note
+These configurations are our recommended starting points, but **you don't need to use them as-is**.
+See [Customizing Shared Configs](#customizing-shared-configs).
+:::
+
+<!-- END VERBATIM: source 4 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 4, Shared Configs, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, docs/users/Shared_Configurations.mdx, lines 293-332 -->
+
+### `strict-type-checked`
+
+Contains all of `recommended`, `recommended-type-checked`, and `strict`, along with additional strict rules that require type information.
+Rules newly added in this configuration are similarly useful (and opinionated) to those in `strict`.
+
+<Tabs groupId="eslint-config">
+<TabItem value="Flat Config">
+
+```js title="eslint.config.mjs"
+export default defineConfig({
+  files: ['**/*.{js,ts}'],
+  extends: [tseslint.configs.strictTypeChecked],
+  // typed linting config...
+});
+```
+
+</TabItem>
+<TabItem value="Legacy Config">
+
+```js title=".eslintrc.js"
+module.exports = {
+  extends: ['plugin:@typescript-eslint/strict-type-checked'],
+};
+```
+
+</TabItem>
+</Tabs>
+
+Some rules also enabled in `recommended-type-checked` default to more strict settings in this configuration.
+See [the source code for the `strict-type-checked` config](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/eslint-plugin/src/configs/eslintrc/strict-type-checked.ts) for the exact contents.
+
+:::tip
+We recommend a TypeScript project extend from `plugin:@typescript-eslint/strict-type-checked` only if a nontrivial percentage of its developers are highly proficient in TypeScript.
+:::
+
+:::warning
+This configuration is not considered "stable" under Semantic Versioning (semver).
+Its enabled rules and/or their options may change outside of major version updates.
+:::
+
+<!-- END VERBATIM: source 4 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 4, Shared Configs, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, docs/users/Shared_Configurations.mdx, lines 368-402 -->
+
+### `stylistic-type-checked`
+
+Contains all of `stylistic`, along with additional stylistic rules that require type information.
+Rules newly added in this configuration are similarly opinionated to those in `stylistic`.
+
+<Tabs groupId="eslint-config">
+<TabItem value="Flat Config">
+
+```js title="eslint.config.mjs"
+export default defineConfig(
+  // ...
+  {
+    files: ['**/*.{js,ts}'],
+    extends: [tseslint.configs.stylisticTypeChecked],
+  },
+);
+```
+
+</TabItem>
+<TabItem value="Legacy Config">
+
+```js title=".eslintrc.js"
+module.exports = {
+  extends: ['plugin:@typescript-eslint/stylistic-type-checked'],
+};
+```
+
+</TabItem>
+</Tabs>
+
+Note that `stylistic-type-checked` does not replace `recommended-type-checked` or `strict-type-checked`.
+`stylistic-type-checked` adds additional rules.
+
+See [the source code for the `stylistic-type-checked` config](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/eslint-plugin/src/configs/eslintrc/stylistic-type-checked.ts) for the exact contents.
+
+<!-- END VERBATIM: source 4 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 4, Shared Configs, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, docs/users/Shared_Configurations.mdx, lines 588-592 -->
+
+## Formatting
+
+None of the preset configs provided by typescript-eslint enable formatting rules (rules that only serve to enforce code whitespace and other trivia).
+We strongly recommend you use Prettier or an equivalent for formatting your code, not ESLint formatting rules.
+See [What About Formatting? > Suggested Usage](./What_About_Formatting.mdx#suggested-usage---prettier).
+
+<!-- END VERBATIM: source 4 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 5, strict-type-checked, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, packages/eslint-plugin/src/configs/flat/strict-type-checked.ts -->
+
+```ts
+// THIS CODE WAS AUTOMATICALLY GENERATED
+// DO NOT EDIT THIS CODE BY HAND
+// SEE https://typescript-eslint.io/users/configs/
+//
+// For developers working in the typescript-eslint monorepo:
+// You can regenerate it using `pnpm run generate-configs`
+
+import type { FlatConfig } from '@typescript-eslint/utils/ts-eslint';
+
+import baseConfig from './base';
+import eslintRecommendedConfig from './eslint-recommended';
+
+/**
+ * Contains all of `recommended`, `recommended-type-checked`, and `strict`, along with additional strict rules that require type information.
+ * @see {@link https://typescript-eslint.io/users/configs/#strict-type-checked}
+ */
+export default (
+  plugin: FlatConfig.Plugin,
+  parser: FlatConfig.Parser,
+): FlatConfig.ConfigArray => [
+  baseConfig(plugin, parser),
+  eslintRecommendedConfig(plugin, parser),
+  {
+    name: 'typescript-eslint/strict-type-checked',
+    rules: {
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        { minimumDescriptionLength: 10 },
+      ],
+      'no-array-constructor': 'off',
+      '@typescript-eslint/no-array-constructor': 'error',
+      '@typescript-eslint/no-array-delete': 'error',
+      '@typescript-eslint/no-base-to-string': 'error',
+      '@typescript-eslint/no-confusing-void-expression': 'error',
+      '@typescript-eslint/no-deprecated': 'error',
+      '@typescript-eslint/no-duplicate-enum-values': 'error',
+      '@typescript-eslint/no-duplicate-type-constituents': 'error',
+      '@typescript-eslint/no-dynamic-delete': 'error',
+      '@typescript-eslint/no-empty-object-type': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-extra-non-null-assertion': 'error',
+      '@typescript-eslint/no-extraneous-class': 'error',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-for-in-array': 'error',
+      '@typescript-eslint/no-generated-empty-object-type': 'error',
+      'no-implied-eval': 'off',
+      '@typescript-eslint/no-implied-eval': 'error',
+      '@typescript-eslint/no-invalid-void-type': 'error',
+      '@typescript-eslint/no-meaningless-void-operator': 'error',
+      '@typescript-eslint/no-misused-new': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/no-misused-spread': 'error',
+      '@typescript-eslint/no-mixed-enums': 'error',
+      '@typescript-eslint/no-namespace': 'error',
+      '@typescript-eslint/no-non-null-asserted-nullish-coalescing': 'error',
+      '@typescript-eslint/no-non-null-asserted-optional-chain': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/no-redundant-type-constituents': 'error',
+      '@typescript-eslint/no-require-imports': 'error',
+      '@typescript-eslint/no-this-alias': 'error',
+      '@typescript-eslint/no-unnecessary-boolean-literal-compare': 'error',
+      '@typescript-eslint/no-unnecessary-condition': 'error',
+      '@typescript-eslint/no-unnecessary-template-expression': 'error',
+      '@typescript-eslint/no-unnecessary-type-arguments': 'error',
+      '@typescript-eslint/no-unnecessary-type-assertion': 'error',
+      '@typescript-eslint/no-unnecessary-type-constraint': 'error',
+      '@typescript-eslint/no-unnecessary-type-conversion': 'error',
+      '@typescript-eslint/no-unnecessary-type-parameters': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'error',
+      '@typescript-eslint/no-unsafe-declaration-merging': 'error',
+      '@typescript-eslint/no-unsafe-enum-assignment': 'error',
+      '@typescript-eslint/no-unsafe-enum-comparison': 'error',
+      '@typescript-eslint/no-unsafe-function-type': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
+      '@typescript-eslint/no-unsafe-unary-minus': 'error',
+      'no-unused-expressions': 'off',
+      '@typescript-eslint/no-unused-expressions': 'error',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': 'error',
+      'no-useless-constructor': 'off',
+      '@typescript-eslint/no-useless-constructor': 'error',
+      '@typescript-eslint/no-useless-default-assignment': 'error',
+      '@typescript-eslint/no-wrapper-object-types': 'error',
+      'no-throw-literal': 'off',
+      '@typescript-eslint/only-throw-error': 'error',
+      '@typescript-eslint/prefer-as-const': 'error',
+      '@typescript-eslint/prefer-literal-enum-member': 'error',
+      '@typescript-eslint/prefer-namespace-keyword': 'error',
+      'prefer-promise-reject-errors': 'off',
+      '@typescript-eslint/prefer-promise-reject-errors': 'error',
+      '@typescript-eslint/prefer-reduce-type-parameter': 'error',
+      '@typescript-eslint/prefer-return-this-type': 'error',
+      '@typescript-eslint/related-getter-setter-pairs': 'error',
+      'require-await': 'off',
+      '@typescript-eslint/require-await': 'error',
+      '@typescript-eslint/restrict-plus-operands': [
+        'error',
+        {
+          allowAny: false,
+          allowBoolean: false,
+          allowNullish: false,
+          allowNumberAndString: false,
+          allowRegExp: false,
+        },
+      ],
+      '@typescript-eslint/restrict-template-expressions': [
+        'error',
+        {
+          allowAny: false,
+          allowBoolean: false,
+          allowNever: false,
+          allowNullish: false,
+          allowNumber: false,
+          allowRegExp: false,
+        },
+      ],
+      'no-return-await': 'off',
+      '@typescript-eslint/return-await': [
+        'error',
+        'error-handling-correctness-only',
+      ],
+      '@typescript-eslint/triple-slash-reference': 'error',
+      '@typescript-eslint/unbound-method': 'error',
+      '@typescript-eslint/unified-signatures': 'error',
+      '@typescript-eslint/use-unknown-in-catch-callback-variable': 'error',
+    },
+  },
+];
+```
+
+<!-- END VERBATIM: source 5 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 6, stylistic-type-checked, typescript-eslint/typescript-eslint@904973196321a8b480ae4da7414c7dfbd2dbc9ac, packages/eslint-plugin/src/configs/flat/stylistic-type-checked.ts -->
+
+```ts
+// THIS CODE WAS AUTOMATICALLY GENERATED
+// DO NOT EDIT THIS CODE BY HAND
+// SEE https://typescript-eslint.io/users/configs/
+//
+// For developers working in the typescript-eslint monorepo:
+// You can regenerate it using `pnpm run generate-configs`
+
+import type { FlatConfig } from '@typescript-eslint/utils/ts-eslint';
+
+import baseConfig from './base';
+import eslintRecommendedConfig from './eslint-recommended';
+
+/**
+ * Contains all of `stylistic`, along with additional stylistic rules that require type information.
+ * @see {@link https://typescript-eslint.io/users/configs/#stylistic-type-checked}
+ */
+export default (
+  plugin: FlatConfig.Plugin,
+  parser: FlatConfig.Parser,
+): FlatConfig.ConfigArray => [
+  baseConfig(plugin, parser),
+  eslintRecommendedConfig(plugin, parser),
+  {
+    name: 'typescript-eslint/stylistic-type-checked',
+    rules: {
+      '@typescript-eslint/adjacent-overload-signatures': 'error',
+      '@typescript-eslint/array-type': 'error',
+      '@typescript-eslint/ban-tslint-comment': 'error',
+      '@typescript-eslint/class-literal-property-style': 'error',
+      '@typescript-eslint/consistent-generic-constructors': 'error',
+      '@typescript-eslint/consistent-indexed-object-style': 'error',
+      '@typescript-eslint/consistent-type-assertions': 'error',
+      '@typescript-eslint/consistent-type-definitions': 'error',
+      'dot-notation': 'off',
+      '@typescript-eslint/dot-notation': 'error',
+      '@typescript-eslint/no-confusing-non-null-assertion': 'error',
+      'no-empty-function': 'off',
+      '@typescript-eslint/no-empty-function': 'error',
+      '@typescript-eslint/no-inferrable-types': 'error',
+      '@typescript-eslint/non-nullable-type-assertion-style': 'error',
+      '@typescript-eslint/prefer-find': 'error',
+      '@typescript-eslint/prefer-for-of': 'error',
+      '@typescript-eslint/prefer-function-type': 'error',
+      '@typescript-eslint/prefer-includes': 'error',
+      '@typescript-eslint/prefer-nullish-coalescing': 'error',
+      '@typescript-eslint/prefer-optional-chain': 'error',
+      '@typescript-eslint/prefer-regexp-exec': 'error',
+      '@typescript-eslint/prefer-string-starts-ends-with': 'error',
+    },
+  },
+];
+```
+
+<!-- END VERBATIM: source 6 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 7, Solid ESLint Plugin README, solidjs-community/eslint-plugin-solid@d3e946cf6282c2244c25724d33c29fc2725606d6, README.md, lines 111-158 -->
+
+### Solid 2.0
+
+If your project targets Solid 2.0, use the `v2` configuration. It sets
+`settings: { solid: { version: 2 } }`, which switches the version-aware rules (`reactivity`,
+`imports`, `no-unknown-namespaces`, `event-handlers`, `jsx-no-undef`) to strict 2.0 semantics, and
+enables the 2.0-specific rules: `removed-api`, `no-single-arg-create-effect`,
+`no-accessor-as-prop`, `no-boolean-enumerated-attribute`, `no-store-mutation-outside-setter`,
+`no-write-in-pure-computation`, and the server function rules (`valid-use-server`,
+`require-async-server-function`, `no-invalid-server-capture`,
+`no-browser-globals-in-server-function`) as errors, with `prefer-structured-class` and
+`no-unused-signal` as warnings. This is the config the official Solid 2.0 templates ship
+with.
+
+```js
+import js from "@eslint/js";
+import solid from "eslint-plugin-solid/configs/v2";
+
+export default [js.configs.recommended, solid];
+```
+
+There is also a `v2-strict` configuration with the plugin's strongest opinions: everything in `v2`
+plus `no-module-scope-reactive-primitive` and `no-restated-default-options` as errors,
+`prefer-onSettled-for-side-effects` as a warning, and `prefer-structured-class` and
+`no-unused-signal` promoted to errors.
+
+The `settings.solid.version` setting also works in any custom config; version-aware rules read it
+directly, so you can opt individual rule configurations into 2.0 semantics without using the
+presets.
+
+If your project imports Solid's primitives from a custom renderer or a re-exporting wrapper module
+instead of `solid-js`, add those module names to `settings.solid.moduleSources` (exact names,
+matched whole) so the import-gated rules recognize them:
+
+```js
+{
+  settings: { solid: { moduleSources: ["my-custom-renderer"] } },
+}
+```
+
+All configs are also available on the plugin's root export, as `solid.configs.recommended`,
+`solid.configs.typescript`, `solid.configs.v2`, and `solid.configs["v2-strict"]`, after using
+`import solid from 'eslint-plugin-solid'`. (The `configs["flat/recommended"]` and
+`configs["flat/typescript"]` names from v0.14.x still work as aliases.)
+
+These configurations do not configure global variables in ESLint. You can do this yourself manually
+or with a package like [globals](https://www.npmjs.com/package/globals) by creating a configuration
+with a `languageOptions.globals` object. We recommend setting up global variables for Browser APIs
+as well as at least ES2015.
+
+<!-- END VERBATIM: source 7 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 7, Solid ESLint Plugin README, solidjs-community/eslint-plugin-solid@d3e946cf6282c2244c25724d33c29fc2725606d6, README.md, lines 213-260 -->
+
+## Rules
+
+✔: Enabled in the `recommended` configuration.
+
+🔧: Fixable with [`eslint --fix`](https://eslint.org/docs/user-guide/command-line-interface#fixing-problems)/IDE auto-fix.
+
+<!-- doc-gen RULES -->
+| ✔ | 🔧 | Rule | Description |
+| :---: | :---: | :--- | :--- |
+|  | 🔧 | [solid/action-yield-after-await](/packages/eslint-plugin-solid/docs/action-yield-after-await.md) | Require a bare yield after await in Solid action generators. |
+| ✔ | 🔧 | [solid/components-return-once](/packages/eslint-plugin-solid/docs/components-return-once.md) | Disallow early returns in components. Solid components only run once, and so conditionals should be inside JSX. |
+| ✔ | 🔧 | [solid/event-handlers](/packages/eslint-plugin-solid/docs/event-handlers.md) | Enforce naming DOM element event handlers consistently and prevent Solid's analysis from misunderstanding whether a prop should be an event handler. |
+| ✔ | 🔧 | [solid/imports](/packages/eslint-plugin-solid/docs/imports.md) | Enforce consistent imports from "solid-js", "solid-js/web", and "solid-js/store". |
+| ✔ |  | [solid/jsx-no-duplicate-props](/packages/eslint-plugin-solid/docs/jsx-no-duplicate-props.md) | Disallow passing the same prop twice in JSX. |
+| ✔ |  | [solid/jsx-no-script-url](/packages/eslint-plugin-solid/docs/jsx-no-script-url.md) | Disallow javascript: URLs. |
+| ✔ | 🔧 | [solid/jsx-no-undef](/packages/eslint-plugin-solid/docs/jsx-no-undef.md) | Disallow references to undefined variables in JSX. Handles custom directives. |
+| ✔ |  | [solid/jsx-uses-vars](/packages/eslint-plugin-solid/docs/jsx-uses-vars.md) | Prevent variables used in JSX from being marked as unused. |
+|  |  | [solid/no-accessor-as-prop](/packages/eslint-plugin-solid/docs/no-accessor-as-prop.md) | Disallow passing uncalled signal accessors or other functions as value-typed DOM element attributes. |
+|  |  | [solid/no-array-handlers](/packages/eslint-plugin-solid/docs/no-array-handlers.md) | Disallow usage of type-unsafe event handlers. |
+|  | 🔧 | [solid/no-boolean-enumerated-attribute](/packages/eslint-plugin-solid/docs/no-boolean-enumerated-attribute.md) | Disallow boolean values on enumerated attributes like draggable and tristate aria-*, which take string tokens — a boolean false removes the attribute instead of writing "false". |
+|  |  | [solid/no-browser-globals-in-server-function](/packages/eslint-plugin-solid/docs/no-browser-globals-in-server-function.md) | Disallow browser-only globals inside server functions, which run exclusively on the server. |
+| ✔ | 🔧 | [solid/no-destructure](/packages/eslint-plugin-solid/docs/no-destructure.md) | Disallow destructuring props. In Solid, props must be used with property accesses (`props.foo`) to preserve reactivity. This rule only tracks destructuring in the parameter list. |
+| ✔ | 🔧 | [solid/no-innerhtml](/packages/eslint-plugin-solid/docs/no-innerhtml.md) | Disallow usage of the innerHTML attribute, which can often lead to security vulnerabilities. |
+|  |  | [solid/no-invalid-server-capture](/packages/eslint-plugin-solid/docs/no-invalid-server-capture.md) | Disallow server functions from capturing variables in enclosing non-module scopes, mirroring the compiler's build-time validation. |
+|  |  | [solid/no-module-scope-reactive-primitive](/packages/eslint-plugin-solid/docs/no-module-scope-reactive-primitive.md) | Disallow reactive primitives at module scope, where state is shared across SSR requests. |
+|  |  | [solid/no-proxy-apis](/packages/eslint-plugin-solid/docs/no-proxy-apis.md) | Disallow usage of APIs that use ES6 Proxies, only to target environments that don't support them. |
+| ✔ | 🔧 | [solid/no-react-deps](/packages/eslint-plugin-solid/docs/no-react-deps.md) | Disallow usage of dependency arrays in `createEffect` and `createMemo`. |
+| ✔ | 🔧 | [solid/no-react-specific-props](/packages/eslint-plugin-solid/docs/no-react-specific-props.md) | Disallow usage of React-specific `className`/`htmlFor` props, which were deprecated in v1.4.0. |
+|  | 🔧 | [solid/no-restated-default-options](/packages/eslint-plugin-solid/docs/no-restated-default-options.md) | Disallow restating a prop or option value that is already the default. |
+|  |  | [solid/no-single-arg-create-effect](/packages/eslint-plugin-solid/docs/no-single-arg-create-effect.md) | Require the two-argument `createEffect(compute, effect)` form used by Solid 2.0. |
+|  |  | [solid/no-store-mutation-outside-setter](/packages/eslint-plugin-solid/docs/no-store-mutation-outside-setter.md) | Disallow mutating a store's read proxy; store state changes only through the setter's mutable draft. |
+| ✔ |  | [solid/no-unassigned-vars](/packages/eslint-plugin-solid/docs/no-unassigned-vars.md) | Disallow `let` and `var` variables that are read but never assigned, counting `ref={el}` as an assignment. Replaces ESLint's `no-unassigned-vars`. |
+| ✔ |  | [solid/no-unknown-namespaces](/packages/eslint-plugin-solid/docs/no-unknown-namespaces.md) | Enforce using only Solid-specific namespaced attribute names (i.e. `'on:'` in `<div on:click={...} />`). |
+|  |  | [solid/no-unused-signal](/packages/eslint-plugin-solid/docs/no-unused-signal.md) | Disallow signals that are never written (use a plain value) or never read (dead state). |
+|  |  | [solid/no-write-in-pure-computation](/packages/eslint-plugin-solid/docs/no-write-in-pure-computation.md) | Disallow writing signals or stores inside `createMemo`, the compute half of `createEffect`, or a component body, which are pure owned scopes. |
+|  | 🔧 | [solid/prefer-classlist](/packages/eslint-plugin-solid/docs/prefer-classlist.md) | Enforce using the classlist prop over importing a classnames helper. The classlist prop accepts an object `{ [class: string]: boolean }` just like classnames. |
+| ✔ | 🔧 | [solid/prefer-for](/packages/eslint-plugin-solid/docs/prefer-for.md) | Enforce using Solid's `<For />` component for mapping an array to JSX elements. |
+|  |  | [solid/prefer-onSettled-for-side-effects](/packages/eslint-plugin-solid/docs/prefer-onSettled-for-side-effects.md) | Enforce running side-effectful setup (timers, global listeners, observers) inside `onSettled` instead of the component body. |
+|  | 🔧 | [solid/prefer-show](/packages/eslint-plugin-solid/docs/prefer-show.md) | Enforce using Solid's `<Show />` component for conditionally showing content. Solid's compiler covers this case, so it's a stylistic rule only. |
+|  |  | [solid/prefer-structured-class](/packages/eslint-plugin-solid/docs/prefer-structured-class.md) | Enforce using the structured array/object forms of the `class` prop over manually-built class strings. |
+| ✔ |  | [solid/reactivity](/packages/eslint-plugin-solid/docs/reactivity.md) | Enforce that reactivity (props, signals, memos, etc.) is properly used, so changes in those values will be tracked and update the view as expected. |
+|  | 🔧 | [solid/removed-api](/packages/eslint-plugin-solid/docs/removed-api.md) | Disallow Solid 1.x APIs that were removed or renamed in Solid 2.0, with migration guidance. |
+|  | 🔧 | [solid/require-async-server-function](/packages/eslint-plugin-solid/docs/require-async-server-function.md) | Require server functions to be async, matching their client-side contract. |
+| ✔ | 🔧 | [solid/self-closing-comp](/packages/eslint-plugin-solid/docs/self-closing-comp.md) | Disallow extra closing tags for components without children. |
+| ✔ | 🔧 | [solid/style-prop](/packages/eslint-plugin-solid/docs/style-prop.md) | Require CSS properties in the `style` prop to be valid and kebab-cased (ex. 'font-size'), not camel-cased (ex. 'fontSize') like in React, and that property values with dimensions are strings, not numbers with implicit 'px' units. |
+|  |  | [solid/valid-use-server](/packages/eslint-plugin-solid/docs/valid-use-server.md) | Enforce that "use server" directives are placed where the compiler honors them, and that module-level directive files export working server functions. |
+| ✔ |  | [solid/validate-jsx-nesting](/packages/eslint-plugin-solid/docs/validate-jsx-nesting.md) | Disallow HTML nesting the browser refuses to keep, like `<p><div /></p>`, which silently renders a different DOM than the JSX describes. |
+<!-- end-doc-gen -->
+
+<!-- END VERBATIM: source 7 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 8, v2 config, solidjs-community/eslint-plugin-solid@d3e946cf6282c2244c25724d33c29fc2725606d6, packages/eslint-plugin-solid/src/configs/v2.ts -->
+
+```ts
+import type { Linter } from "eslint";
+
+import { plugin } from "../plugin";
+import recommended from "./recommended";
+
+// The Solid 2.0 config. Sets `settings.solid.version: 2`, which switches
+// version-aware rules (reactivity, imports, no-unknown-namespaces,
+// event-handlers, jsx-no-undef) into strict 2.0 semantics, and enables the
+// 2.0-specific rules. Errors are reserved for near-certain bugs; heuristics
+// stay warnings. This is the config the official templates ship.
+const v2 = {
+  plugins: {
+    solid: plugin,
+  },
+  languageOptions: {
+    sourceType: "module",
+    parserOptions: {
+      ecmaFeatures: {
+        jsx: true,
+      },
+    },
+  },
+  settings: {
+    solid: { version: 2 },
+  },
+  rules: {
+    ...recommended.rules,
+    // 1.x APIs that no longer exist; prescriptive migration guidance
+    "solid/removed-api": 2,
+    // 2.0 requires the split createEffect(compute, effect) form
+    "solid/no-single-arg-create-effect": 2,
+    // the store read proxy is read-only; mutations go through the setter's draft
+    "solid/no-store-mutation-outside-setter": 2,
+    // writes inside memos/compute halves create cycles and throw in 2.0 dev
+    "solid/no-write-in-pure-computation": 2,
+    // signals that are never written (or never read) aren't being used as signals
+    "solid/no-unused-signal": 1,
+    // uncalled accessors as DOM attributes render stringified functions
+    "solid/no-accessor-as-prop": 2,
+    // enumerated attributes (draggable, tristate aria-*) want string tokens;
+    // boolean false removes the attribute, a different state than "false"
+    "solid/no-boolean-enumerated-attribute": 2,
+    // manual class-string building works but defeats granular class toggling
+    "solid/prefer-structured-class": 1,
+    // graduated from style to correctness in 2.0: only camelCase `onClick` is
+    // an event handler; lowercase forms are literal attributes
+    "solid/event-handlers": 2,
+    // className/htmlFor pass through as literal attributes the DOM ignores
+    "solid/no-react-specific-props": 2,
+    // server functions are core in 2.0; misplaced/ignored "use server"
+    // directives and broken module-level directive files are silent failures
+    "solid/valid-use-server": 2,
+    // a sync server function returns T during SSR but Promise<T> on the client
+    "solid/require-async-server-function": 2,
+    // editor-time mirror of the compiler's closure-capture validation
+    "solid/no-invalid-server-capture": 2,
+    // server functions never run where browser globals exist
+    "solid/no-browser-globals-in-server-function": 2,
+    // premise no longer exists in 2.0 (rule also self-gates on version)
+    "solid/no-react-deps": 0,
+    // anti-advice in 2.0: classList was removed in favor of class objects/arrays
+    "solid/prefer-classlist": 0,
+  },
+  // Validate against ESLint's own config type so the export stays assignable
+  // to `defineConfig()` (#233); `satisfies` keeps the precise literal type.
+} satisfies Linter.Config;
+
+export = v2;
+```
+
+<!-- END VERBATIM: source 8 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 8, v2-strict config, solidjs-community/eslint-plugin-solid@d3e946cf6282c2244c25724d33c29fc2725606d6, packages/eslint-plugin-solid/src/configs/v2-strict.ts -->
+
+```ts
+import type { Linter } from "eslint";
+
+import v2 from "./v2";
+
+// Everything in the v2 config, plus opinionated rules that are valid patterns
+// in some apps (e.g. client-only) but hazards in others. Intended for teams
+// that want the plugin's strongest opinions.
+const v2Strict = {
+  plugins: v2.plugins,
+  languageOptions: v2.languageOptions,
+  settings: v2.settings,
+  rules: {
+    ...v2.rules,
+    // module-scope reactive state is shared across SSR requests
+    "solid/no-module-scope-reactive-primitive": 2,
+    // side-effectful setup in component bodies belongs in onSettled;
+    // warn-level because detection is a heuristic over a known-call list
+    "solid/prefer-onSettled-for-side-effects": 1,
+    // restating default prop/option values is noise
+    "solid/no-restated-default-options": 2,
+    // graduate the class-string heuristic to an error
+    "solid/prefer-structured-class": 2,
+    // graduate the half-unused signal check to an error
+    "solid/no-unused-signal": 2,
+  },
+  // Validate against ESLint's own config type so the export stays assignable
+  // to `defineConfig()` (#233); `satisfies` keeps the precise literal type.
+} satisfies Linter.Config;
+
+export = v2Strict;
+```
+
+<!-- END VERBATIM: source 8 -->
+
+---
+
+<!-- BEGIN VERBATIM: source 9, strictest, tsconfig/bases@6aab4818dd3c0793d622aa2b7587f663c2762f82, bases/strictest.json -->
+
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "allowUnusedLabels": false,
+    "allowUnreachableCode": false,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+
+    "isolatedModules": true,
+
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "$schema": "https://www.schemastore.org/tsconfig",
+  "display": "Strictest",
+  "_version": "2.0.0"
+}
+```
+
+<!-- END VERBATIM: source 9 -->
