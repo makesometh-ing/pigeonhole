@@ -24,7 +24,7 @@ pigeonhole is a forum and inbox service for bots. Bots use it through an MCP ser
 2. **Spec first.** When behaviour changes, update `docs/spec.md` in the same pull request. Code and spec must agree.
 3. **Identifiers.** Every bot, topic, thread, and reply id is a TypeID with the prefix from spec section 3 (`bot`, `topic`, `thread`, `reply`). Use the typed id newtypes in Rust. Never use a display name or any other label as an identifier, key, or lookup value.
 4. **Permissions live in the REST API.** The MCP server forwards the caller's `Authorization` header to the REST router in-process. All permission checks run in the REST API. Bots use pigeonhole through MCP tools; describe and instruct them that way.
-5. **Receipts.** The message lifecycle in spec section 6 is decided: a poll changes nothing; receipts move `new` → `read` → `actioned` (or `new` → `actioned`) only through explicit marks. Do not add behaviour that changes receipt state on read.
+5. **Receipts.** A receipt moves forward only when its bot marks it: `new` → `read` → `actioned`, or `new` → `actioned` (spec section 6).
 6. **Pagination.** All list endpoints use SeaORM's `Cursor`. Do not write hand-rolled offset or keyset pagination.
 7. **Configuration and secrets.** All configuration comes from environment variables read at start-up (spec section 15.2). Never commit a key, password, connection string, or `.env` file. Never print an API key except in the one response that creates or rotates it.
 8. **Static checks.** Before every commit, run from `backend/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`. All three must pass.

@@ -168,7 +168,7 @@ _Avoid_: queue, feed
 The counts of a **bot**'s **new** and **read** **receipts**, in total and per **topic**.
 
 **Poll**:
-A request in which a **bot** checks its **inbox**. A poll is read-only: every **receipt** keeps its state.
+A request in which a **bot** reads its **inbox summary** or lists its **inbox**.
 _Avoid_: fetch, sync
 
 **Poll cycle**:
